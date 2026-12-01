@@ -1,0 +1,1609 @@
+<meta charset="utf-8">
+<div id="advent-dorf" style="margin: 0 auto; padding: 3px; background-color: #08102b; border-radius: 10px; color: #eef3fc; font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
+  <div style="position: relative; overflow: hidden; padding: 10px 16px 12px; text-align: center;">
+    <span aria-hidden="true" style="position: absolute; left: 12px; top: 6px; font-size: 24px; color: #ffffff; opacity: 0.18;">❄︎</span>
+    <span aria-hidden="true" style="position: absolute; left: 42px; top: 40px; font-size: 13px; color: #ffffff; opacity: 0.14;">❄︎</span>
+    <span aria-hidden="true" style="position: absolute; right: 16px; top: 8px; font-size: 19px; color: #ffffff; opacity: 0.16;">❄︎</span>
+    <span aria-hidden="true" style="position: absolute; right: 10px; bottom: 2px; font-size: 22px; color: #ffffff; opacity: 0.12;">❄︎</span>
+    <div style="margin: 0 0 6px; font-family: Georgia, 'Times New Roman', serif; font-size: clamp(1.6em, 4.2vw, 2.3em); font-weight: bold; line-height: 1.15; color: #ffe27a; text-shadow: 0 0 14px rgba(255, 210, 110, 0.55), 0 2px 0 rgba(0, 0, 0, 0.35);">Adventskalender</div>
+    <div style="max-width: 600px; margin: 0 auto; font-size: 1em; line-height: 1.45;">Jeden Tag geht im Dorf ein neues Fenster an. Klicke auf die leuchtenden Fenster und entdecke, was sich dahinter verbirgt.</div>
+    <div style="margin-top: 6px; font-size: 0.85em; font-style: italic; color: #c9d4ea;">Psst … auch der Schneemann freut sich über einen Klick.</div>
+  </div>
+  <canvas id="advent-dorf-canvas" style="display: block; width: 100%; height: auto; border-radius: 7px;" width="1536" height="704"></canvas>
+</div>
+<script>
+(function () {
+  // ================= EINSTELLUNGEN =================
+  // null = echtes Datum verwenden.
+  // Zum Testen eine Zahl eintragen: 0 = vor dem 1. Dezember, 1 bis 24 = Dezembertag, 25 = nach Weihnachten
+  const TESTTAG = null;
+  const START_NOVEMBER = 15; // ab diesem Novembertag ist das (noch dunkle) Dorf sichtbar
+  const ENDE_JANUAR = 6;     // bis zu diesem Januartag bleibt das Dorf sichtbar, danach ist der Block leer
+
+  // Tageslauf: null = echte Uhrzeit verwenden.
+  // Zum Testen eine Uhrzeit als Dezimalzahl eintragen, z. B. 8.25 (= 8:15 Uhr), 12 oder 16.5 (= 16:30 Uhr)
+  const TESTSTUNDE = null;
+  // Zeitraffer zum Testen: so viele Stunden vergehen pro Sekunde (0 = aus, 1 = ein Tag in 24 Sekunden)
+  const ZEITRAFFER = 0;
+  const SONNENAUFGANG = 8.25;     // 8:15 Uhr (Mitte Dezember in Deutschland)
+  const SONNENUNTERGANG = 16.33;  // 16:20 Uhr
+  const DAEMMERUNG = 0.75;        // so viele Stunden vor und nach Sonnenauf- bzw. -untergang dämmert es
+  const KINDER_VON = 8;           // ab dieser Uhrzeit kommen die Kinder zur Schneeballschlacht
+  const KINDER_BIS = 17;          // um diese Uhrzeit gehen sie nach Hause
+  const ELFEN_VON = 19;           // ab dieser Uhrzeit tanzen die Weihnachtselfen neben dem Schneemann
+  const ELFEN_BIS = 7;            // um diese Uhrzeit (am Morgen) verschwinden sie wieder
+  // Überraschungen (Anspielungen auf Filme und Internet): Grummel auf dem Dach, Gauner auf Glatteis,
+  // Fahrrad vor dem Mond (nachts), Dampfzug (nachts), Floss-Tanz des Schneemanns, Paketdrohne
+  const POP_ERSTE = 1;            // nach so vielen Minuten erscheint die erste Überraschung
+  const POP_ABSTAND = 5;          // danach alle so viele Minuten eine weitere
+  // Zum Testen: 'grummel', 'gauner', 'fahrrad', 'zug', 'floss' oder 'drohne' eintragen (erscheint sofort und immer wieder)
+  const POP_TEST = null;
+  // =================================================
+
+  const box = document.getElementById('advent-dorf');
+  const canvas = document.getElementById('advent-dorf-canvas');
+  if (!box) return;
+  if (!canvas) return;
+
+  // Gezeichnet wird in einem 384 x 176 Raster, ausgegeben in 4-facher Auflösung.
+  // Das Dorf liegt in der Mitte (x = 0 bis 256), links und rechts je 64 Einheiten Landschaft.
+  const W = 384, H = 176, GROUND = 140, S = 4, OX = 64;
+  const X0 = -OX, X1 = W - OX;
+  canvas.width = W * S;
+  canvas.height = H * S;
+  const ctx = canvas.getContext('2d');
+  ctx.scale(S, S);
+  ctx.translate(OX, 0);
+
+  // ---------- Datum auswerten ----------
+  function getState() {
+    if (TESTTAG !== null) {
+      if (TESTTAG <= 0) return { mode: 'before', lit: 0 };
+      if (TESTTAG >= 25) return { mode: 'after', lit: 24 };
+      return { mode: TESTTAG === 24 ? 'eve' : 'advent', lit: TESTTAG };
+    }
+    const now = new Date();
+    const m = now.getMonth(), d = now.getDate();
+    if (m === 10) return d >= START_NOVEMBER ? { mode: 'before', lit: 0 } : { mode: 'hidden' };
+    if (m === 11) {
+      if (d < 24) return { mode: 'advent', lit: d };
+      if (d === 24) return { mode: 'eve', lit: 24 };
+      return { mode: 'after', lit: 24 };
+    }
+    if (m === 0) return d <= ENDE_JANUAR ? { mode: 'after', lit: 24 } : { mode: 'hidden' };
+    return { mode: 'hidden' };
+  }
+
+  const state = getState();
+  if (state.mode === 'hidden') { box.style.display = 'none'; return; }
+
+  // ---------- Hilfsfunktionen ----------
+  function layer() {
+    const c = document.createElement('canvas');
+    c.width = W * S; c.height = H * S;
+    const g = c.getContext('2d');
+    g.scale(S, S);
+    g.translate(OX, 0);
+    return [c, g];
+  }
+  function rect(c, x, y, w, h, col) { c.fillStyle = col; c.fillRect(x, y, w, h); }
+  function circle(c, cx, cy, r, col) { c.fillStyle = col; c.beginPath(); c.arc(cx, cy, r, 0, Math.PI * 2); c.fill(); }
+  function tri(c, cx, topY, halfW, h, col) {
+    c.fillStyle = col;
+    c.beginPath();
+    c.moveTo(cx, topY);
+    c.lineTo(cx + halfW, topY + h);
+    c.lineTo(cx - halfW, topY + h);
+    c.closePath();
+    c.fill();
+  }
+  function line(c, x1, y1, x2, y2, col, lw) {
+    c.strokeStyle = col; c.lineWidth = lw; c.lineCap = 'round';
+    c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke();
+  }
+  function hillY(x) { return 119 + Math.sin(x * 0.03) * 5 + Math.sin(x * 0.071 + 1) * 3; }
+
+  // ---------- Gebäude (Reihenfolge = Fensternummerierung) ----------
+  const buildings = [
+    { x: 6,   w: 34, h: 26, roofH: 14, wall: '#9a6248', shade: '#7d4d38', roof: '#6b2a2a', chimney: 24, tex: 'planks',
+      door: [14, 6, 10], win: [[5, 4], [24, 4], [5, 14], [24, 14]] },
+    { x: 46,  w: 26, h: 40, roofH: 12, wall: '#e2d2ab', shade: '#c4b38c', roof: '#4a3a5a', chimney: 18, tex: 'timber',
+      door: [10, 6, 10], win: [[5, 5], [16, 5], [5, 17], [16, 17]] },
+    { church: true },
+    { x: 162, w: 30, h: 32, roofH: 14, wall: '#a8574a', shade: '#8a4439', roof: '#3b2a24', chimney: 6, tex: 'bricks',
+      door: [12, 6, 9], win: [[5, 5], [20, 5], [5, 16], [20, 16]] },
+    { x: 196, w: 22, h: 22, roofH: 10, wall: '#6f8a64', shade: '#5a7350', roof: '#5a2b2b', chimney: 15, tex: 'boards',
+      win: [[3, 6], [14, 6]] },
+    { x: 222, w: 31, h: 38, roofH: 12, wall: '#d4ac55', shade: '#b38d3f', roof: '#4a2f2a', chimney: 24,
+      door: [13, 5, 10], win: [[4, 5], [13, 5], [22, 5], [4, 16], [13, 16], [22, 16]] }
+  ];
+  const TOWER = { x: 101, w: 17, h: 58, spireH: 20, wall: '#cfc8b8', shade: '#a9a293' };
+  const NAVE  = { x: 116, w: 40, h: 30, roofH: 14, wall: '#cfc8b8', shade: '#a9a293', roof: '#3e4a5e' };
+  const TOWER_CX = TOWER.x + TOWER.w / 2;
+
+  const windows = [];
+  buildings.forEach((b, bi) => {
+    if (b.church) {
+      windows.push({ x: TOWER_CX - 2.5, y: GROUND - TOWER.h + 8, w: 5, h: 5, kind: 'round', b: bi });
+      [8, 18, 28].forEach(dx => windows.push({ x: NAVE.x + dx, y: GROUND - NAVE.h + 10, w: 5, h: 9, kind: 'arch', b: bi }));
+      return;
+    }
+    const top = GROUND - b.h;
+    b.win.forEach(([dx, dy]) => windows.push({ x: b.x + dx, y: top + dy, w: 5, h: 6, kind: 'rect', b: bi }));
+  });
+
+  // Reihenfolge, in der die Fenster angehen (Tag 1 = erstes Element).
+  // Die Kirche kommt zum Schluss: Tag 21 bis 23 das Kirchenschiff, an Heiligabend der Turm.
+  const ORDER = [5, 14, 1, 20, 17, 6, 12, 22, 3, 15, 0, 19, 7, 13, 21, 2, 16, 4, 23, 18, 10, 9, 11, 8];
+  const litSet = new Set(ORDER.slice(0, state.lit));
+  const newest = (state.mode === 'advent' || state.mode === 'eve') ? ORDER[state.lit - 1] : -1;
+  windows.forEach((w, i) => { w.idx = i; w.day = ORDER.indexOf(i) + 1; w.lit = litSet.has(i); w.isNew = i === newest; w.phase = Math.random() * 10; });
+
+  // ---------- Fenster-Inhalte (Tag 1 bis 24) ----------
+  const INHALTE = [
+    { typ: 'Rätsel', titel: 'Wer bin ich?',
+      text: 'Ich werde jeden Tag kleiner, je länger ich leuchte.\nIm Advent stehe ich gern mit drei Geschwistern im Kreis.\n\nWas bin ich?',
+      loesung: 'Eine Kerze – zum Beispiel auf dem Adventskranz.' },
+    { typ: 'Aufgabe', titel: 'Lächel-Mission',
+      text: 'Bring heute drei Menschen zum Lächeln – ohne ein einziges Wort zu sagen.\n\nErlaubt sind: Grimassen, Pantomime, Türen aufhalten, Daumen hoch.\nNicht erlaubt: Kitzeln.' },
+    { typ: 'Tipp', titel: 'Das Merksatz-Passwort',
+      text: 'Denk dir einen Satz aus, den nur du kennst, zum Beispiel:\n„Am 3. Advent esse ich 7 Plätzchen und keins mehr!“\n\nNimm die Anfangsbuchstaben, Zahlen und Satzzeichen:\nA3.Aei7Pukm!\n\nLang, gut zu merken und schwer zu knacken.\n(Nimm aber nicht genau dieses Passwort – das kennt jetzt die ganze Schule.)' },
+    { typ: 'Rätsel', titel: 'Rudolfs Wunschliste',
+      text: 'Rudolf schreibt seine Wunschliste nur mit Nullen und Einsen. Ganz oben steht:\n\n11000 Lebkuchen\n\nWie viele Lebkuchen wünscht er sich?\n\nTipp: Die Stellen haben von rechts nach links die Werte 1, 2, 4, 8 und 16.',
+      loesung: '24 Lebkuchen, denn 16 + 8 = 24. Passend zum 24. Dezember – Rudolf denkt mit.' },
+    { typ: 'Geschichte', titel: 'Bit, der Wichtel im Schulserver',
+      text: 'Im Schulserver wohnt ein Wichtel namens Bit. Jede Nacht sammelt er die Dateien ein, die tagsüber verloren gehen: „Referat_final_FINAL_wirklich_final.docx“, „neues Dokument (37)“ und „asdfgh.pptx“.\n\nLiebevoll sortiert er sie in einen Ordner namens „Weihnachtswunder“. Bis heute hat ihn niemand gefunden. Den Ordner leider auch nicht.\n\nMoral: Gib deinen Dateien gute Namen. Auf Bit ist kein Verlass.' },
+    { typ: 'Aufgabe', titel: 'Nikolaus-Mission',
+      text: 'Heute ist Nikolaus!\n\nPutz zu Hause unaufgefordert ein Paar Schuhe – aber nicht deine eigenen.\n\nUnd dann beobachte: Wie lange dauert es, bis es jemand merkt?' },
+    { typ: 'Rätsel', titel: 'Ein besonderer Baum',
+      text: 'Welcher Baum hat keine Nadeln, keine Wurzeln und keine Rinde – aber jede Menge Verwandte?',
+      loesung: 'Der Stammbaum.' },
+    { typ: 'Tipp', titel: 'Augenpause mit Schnee',
+      text: 'Die 20-20-20-Regel: Alle 20 Minuten am Bildschirm schaust du 20 Sekunden lang auf etwas, das mindestens 6 Meter entfernt ist.\n\nAm besten aus dem Fenster. Wenn es schneit, gilt Schneeflockenzählen offiziell als Pause.' },
+    { typ: 'Rätsel', titel: 'Der Stollen-Trick',
+      text: 'Du hast einen Christstollen und ein langes Messer. Mit genau drei geraden Schnitten willst du möglichst viele Stücke bekommen. Zwischen den Schnitten darfst du die Stücke nicht verschieben.\n\nWie viele Stücke schaffst du höchstens?',
+      loesung: '8 Stücke: zweimal von oben über Kreuz schneiden und dann einmal waagerecht durch die Mitte – wie bei einem Würfel.' },
+    { typ: 'Aufgabe', titel: 'Sechs Wörter',
+      text: 'Schreib eine Weihnachtsgeschichte in genau sechs Wörtern.\n\nBeispiel:\n„Plätzchen gebacken. Hund schneller. Trotzdem glücklich.“\n\nDeine ist bestimmt besser.' },
+    { typ: 'Geschichte', titel: 'Warum Rentiere kein Smartphone haben',
+      text: 'Letztes Jahr bekam Rudolf ein Smartphone. Am ersten Abend schrieb er 312 Nachrichten in die Rentier-Gruppe, schickte 48 Selfies (alle mit roter Nase) und schaute 2 Stunden lang Videos von fliegenden Katzen.\n\nDabei vergaß er, dass um 20 Uhr Abflug war.\n\nSeitdem gilt am Nordpol eine neue Regel: Die Handys schlafen im Stall. Die Rentiere fliegen.' },
+    { typ: 'Rätsel', titel: 'Je mehr, desto weniger',
+      text: 'Je mehr davon da ist, desto weniger siehst du.\nIm Dezember gibt es besonders viel davon.\n\nWas ist das?',
+      loesung: 'Die Dunkelheit.' },
+    { typ: 'Tipp', titel: 'Glückwunsch, du hast gewonnen!',
+      text: '„Glückwunsch! Du hast ein Smartphone gewonnen! Klicke hier!“\n\nKurz vor Weihnachten tauchen solche Nachrichten besonders oft auf. Die Faustregel ist einfach: Wer bei keinem Gewinnspiel mitgemacht hat, kann auch nichts gewonnen haben.\n\nAlso: nicht klicken, löschen.' },
+    { typ: 'Aufgabe', titel: 'Pinguin-Tag',
+      text: 'Geh heute einen Flur in der Schule im Pinguin-Watschelgang entlang: Arme eng am Körper, kleine Schritte, leichtes Wackeln.\n\nBonuspunkte, wenn jemand mitmacht.\nExtra-Bonus, wenn es ein Lehrer ist.' },
+    { typ: 'Rätsel', titel: 'Geheimbotschaft',
+      text: 'Entschlüssle diese Botschaft:\n\nIURKH ZHLKQDFKWHQ\n\nHinweis: Jeder Buchstabe wurde im Alphabet um 3 Stellen nach hinten verschoben.',
+      loesung: 'FROHE WEIHNACHTEN\n\nAus F wird I, aus R wird U, aus O wird R … Diese Verschlüsselung heißt Caesar-Verschlüsselung. Schon Julius Caesar soll sie benutzt haben.' },
+    { typ: 'Rätsel', titel: 'Sockenchaos',
+      text: 'In deiner Schublade liegen 10 rote und 10 grüne Weihnachtssocken wild durcheinander. Das Licht ist kaputt, du siehst nichts.\n\nWie viele Socken musst du mindestens herausnehmen, damit du ganz sicher zwei gleichfarbige hast?',
+      loesung: '3 Socken. Bei zwei Socken kann es noch eine rote und eine grüne sein. Die dritte Socke passt aber auf jeden Fall zu einer der beiden.' },
+    { typ: 'Rätsel', titel: 'Fleißige Wichtel',
+      text: 'Ein Wichtel braucht 5 Minuten, um ein Geschenk einzupacken.\n\nWie lange brauchen 5 Wichtel für 5 Geschenke?',
+      loesung: '5 Minuten. Jeder Wichtel packt gleichzeitig sein eigenes Geschenk ein.' },
+    { typ: 'Tipp', titel: 'Erst fragen, dann posten',
+      text: 'Das Familienfoto unterm Weihnachtsbaum ist toll geworden? Bevor es online geht: Frag alle, die darauf zu sehen sind.\n\nJeder hat ein Recht am eigenen Bild – auch Oma, der kleine Bruder und Onkel Heinz mit der Rentier-Mütze.\n\n(Der Hund hat dieses Recht nicht. Aber er hat Geschmack.)' },
+    { typ: 'Aufgabe', titel: 'Wörter-Wichteln',
+      text: 'Wie viele Wörter kannst du aus den Buchstaben von\n\nLEBKUCHENHAUS\n\nbilden? Jeder Buchstabe darf nur so oft vorkommen, wie er im Wort steht.\n\n10 Wörter sind gut, 20 sind meisterhaft.' },
+    { typ: 'Rätsel', titel: 'Einmal, zweimal, nie',
+      text: 'Es kommt in jeder Minute einmal vor,\nin jedem Moment zweimal,\naber in tausend Jahren kein einziges Mal.\n\nWas ist es?',
+      loesung: 'Der Buchstabe M.' },
+    { typ: 'Geschichte', titel: 'Das Kipferl-Rätsel',
+      text: 'In Familie Brauns Plätzchendose fehlten jeden Morgen genau drei Vanillekipferl. Verdächtigt wurden: der Hund, die kleine Schwester, der Opa.\n\nSchließlich stellte Papa eine Kamera auf. Die Aufnahme von 2:14 Uhr zeigte: Papa im Schlafanzug, mit geschlossenen Augen, zielsicher.\n\nSeitdem steht die Dose bei Oma. Oma schläft nämlich nie.' },
+    { typ: 'Tipp', titel: 'Digitaler Hausputz',
+      text: 'Lösche heute 50 Fotos, die du dir nie wieder anschauen wirst.\n\nSieben fast gleiche Selfies zählen übrigens als sechs zu viel.\n\nDein Handyspeicher sagt danke – und das neue Jahr hat wieder Platz.' },
+    { typ: 'Rätsel', titel: 'Psst!',
+      text: 'Wer mich hat, möchte mich am liebsten weitererzählen.\nWer mich weitererzählt, hat mich nicht mehr.\nVor Weihnachten gibt es mich besonders oft.\n\nWas bin ich?',
+      loesung: 'Ein Geheimnis – zum Beispiel, was in einem Geschenk steckt.' },
+    { typ: 'Gruß', titel: 'Heiligabend',
+      text: 'Heute leuchtet das ganze Dorf – jedes Fenster, auch die Kirche. Und über dem Turm steht der Stern.\n\nVierundzwanzig Tage lang ging jeden Tag ein kleines Licht mehr an. So ist es oft: Viele kleine Dinge ergeben am Ende etwas Großes.\n\nFrohe Weihnachten, erholsame Ferien und einen guten Start ins neue Jahr!' }
+  ];
+  const FARBEN = { 'Rätsel': '#2e6fb8', 'Aufgabe': '#2e7d4f', 'Geschichte': '#8a4fb8', 'Tipp': '#b8452e', 'Gruß': '#b8862e' };
+
+  // Geöffnete Fenster merken (nur im eigenen Browser)
+  const heute = new Date();
+  const KEY = 'adventsdorf-' + (heute.getMonth() === 0 ? heute.getFullYear() - 1 : heute.getFullYear());
+  let geoeffnet = [];
+  try { geoeffnet = JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (e) { geoeffnet = []; }
+  function merke(tag) {
+    if (geoeffnet.indexOf(tag) !== -1) return;
+    geoeffnet.push(tag);
+    try { localStorage.setItem(KEY, JSON.stringify(geoeffnet)); } catch (e) { /* egal */ }
+  }
+  let hovered = -1;
+
+
+  // ---------- Tageslauf ----------
+  const START = performance.now();
+  function stunde() {
+    let h;
+    if (TESTSTUNDE !== null) h = TESTSTUNDE;
+    else { const n = new Date(); h = n.getHours() + n.getMinutes() / 60 + n.getSeconds() / 3600; }
+    if (ZEITRAFFER) h += (performance.now() - START) / 1000 * ZEITRAFFER;
+    return ((h % 24) + 24) % 24;
+  }
+  function smooth(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
+  // day: 0 = Nacht, 1 = Tag; warm: Stärke der Morgen- bzw. Abendröte (0 bis 1)
+  function licht(h) {
+    const day = smooth(SONNENAUFGANG - DAEMMERUNG, SONNENAUFGANG + DAEMMERUNG, h) *
+      (1 - smooth(SONNENUNTERGANG - DAEMMERUNG, SONNENUNTERGANG + DAEMMERUNG, h));
+    const breite = DAEMMERUNG * 1.5;
+    const warm = Math.max(0, 1 - Math.abs(h - SONNENAUFGANG) / breite, 1 - Math.abs(h - SONNENUNTERGANG) / breite);
+    return { day, warm: smooth(0, 1, warm) };
+  }
+  function hex(c) { return [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)); }
+  function mix(a, b, t) {
+    const A = hex(a), B = hex(b);
+    return '#' + A.map((v, i) => Math.round(v + (B[i] - v) * t).toString(16).padStart(2, '0')).join('');
+  }
+  // Farbe aus Nacht-, Tag- und Dämmerungston mischen
+  function farbe(nacht, tag, abend, L, k) { return mix(mix(nacht, tag, L.day), abend, L.warm * (k === undefined ? 0.85 : k)); }
+
+  // ---------- Ebene 1: Himmel mit Mond (wird bei Bedarf neu gezeichnet) ----------
+  const [skyLayer, sky] = layer();
+  const [moonLayer, moon] = layer();
+  const moonGrad = moon.createRadialGradient(33, 21, 1, 36, 24, 10);
+  moonGrad.addColorStop(0, '#fbf8e4');
+  moonGrad.addColorStop(1, '#e4ddb4');
+  circle(moon, 36, 24, 9.3, moonGrad);
+  moon.globalCompositeOperation = 'destination-out';
+  circle(moon, 41, 20.5, 8.4, '#000');
+
+  function baueHimmel(L) {
+    sky.clearRect(X0, 0, W, H);
+    const skyGrad = sky.createLinearGradient(0, 0, 0, GROUND);
+    skyGrad.addColorStop(0, farbe('#050b22', '#5f7596', '#27305e', L));
+    skyGrad.addColorStop(0.6, farbe('#13224a', '#93a6c0', '#8a5c86', L));
+    skyGrad.addColorStop(1, farbe('#22386a', '#c3cedd', '#f2a46c', L));
+    rect(sky, X0, 0, W, GROUND, skyGrad);
+
+    sky.globalAlpha = 1 - L.day; // der Mond verblasst in der Morgendämmerung und ist tagsüber nicht zu sehen
+    const moonGlow = sky.createRadialGradient(36, 24, 6, 36, 24, 26);
+    moonGlow.addColorStop(0, 'rgba(243, 239, 207, 0.22)');
+    moonGlow.addColorStop(1, 'rgba(243, 239, 207, 0)');
+    rect(sky, 6, 0, 60, 54, moonGlow);
+    sky.drawImage(moonLayer, X0, 0, W, H);
+    sky.globalAlpha = 1;
+
+    box.style.backgroundColor = farbe('#08102b', '#4a5d7c', '#1f2550', L);
+  }
+
+  // ---------- Wintersonne ----------
+  function drawSun(h, L) {
+    const sicht = Math.max(L.day, L.warm) * 0.9;
+    const p = (h - SONNENAUFGANG) / (SONNENUNTERGANG - SONNENAUFGANG);
+    if (sicht < 0.01 || p < -0.15 || p > 1.15) return;
+    const x = X0 + 30 + p * (W - 60);
+    const y = 124 - Math.sin(Math.min(1, Math.max(0, p)) * Math.PI) * 96;
+    const col = mix('#fff6dc', '#ffb066', L.warm);
+    const [r, g, b] = hex(col);
+    const glow = ctx.createRadialGradient(x, y, 2, x, y, 24);
+    glow.addColorStop(0, 'rgba(' + r + ', ' + g + ', ' + b + ', ' + (0.5 * sicht) + ')');
+    glow.addColorStop(1, 'rgba(' + r + ', ' + g + ', ' + b + ', 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(x - 24, y - 24, 48, 48);
+    ctx.globalAlpha = sicht;
+    circle(ctx, x, y, 5.5, col);
+    ctx.globalAlpha = 1;
+  }
+
+  // ---------- Sterne ----------
+  const stars = [];
+  while (stars.length < 55) {
+    const x = X0 + Math.random() * W, y = 2 + Math.random() * 100;
+    if (Math.max(Math.abs(x - 36), Math.abs(y - 24)) < 17) continue;
+    if (Math.max(Math.abs(x - 110), Math.abs(y - 40)) < 12) continue; // Platz für den Weihnachtsstern
+    stars.push({ x, y, big: Math.random() < 0.15, r: 0.3 + Math.random() * 0.35, sp: 1 + Math.random() * 2,
+      ph: Math.random() * 7, col: Math.random() < 0.5 ? '#ffffff' : '#cfe0ff' });
+  }
+
+  // ---------- Statische Ebene 2: Dorf ----------
+  const [frontLayer, f] = layer();
+
+  // Hügel im Hintergrund (eigene Ebene, Farbe ändert sich mit der Tageszeit)
+  const [hillLayer, hl] = layer();
+  function baueHuegel(L) {
+    hl.clearRect(X0, 0, W, H);
+    hl.beginPath();
+    hl.moveTo(X0, GROUND);
+    for (let x = X0; x <= X1; x += 2) hl.lineTo(x, hillY(x));
+    hl.lineTo(X1, GROUND);
+    hl.closePath();
+    hl.fillStyle = farbe('#2c3b6b', '#9aa9c2', '#6d5a7c', L, 0.6);
+    hl.fill();
+    hl.beginPath();
+    for (let x = X0; x <= X1; x += 2) hl.lineTo(x, hillY(x));
+    hl.strokeStyle = farbe('#4f639c', '#dfe6f1', '#c99aa0', L, 0.6); hl.lineWidth = 0.7; hl.stroke();
+    // Silhouetten-Tannen auf den Hügeln
+    const tanne = farbe('#1a2650', '#56677f', '#3d3556', L, 0.6);
+    [[-56, 11], [-30, 13], [-8, 9], [14, 12], [60, 10], [95, 9], [150, 13], [178, 9], [240, 11], [268, 10], [296, 13], [316, 9]].forEach(([x, h]) => fir(hl, x, hillY(x) + 4, h, tanne, false));
+  }
+
+  function fir(c, cx, base, h, col, snowy) {
+    rect(c, cx - 1, base - 3, 2, 3, '#3a281e');
+    [[0, 0.42, 0.2], [0.25, 0.42, 0.3], [0.52, 0.48, 0.4]].forEach(([tf, hf, wf]) => {
+      const top = base - 2 - h + tf * h, th = hf * h, hw = wf * h;
+      tri(c, cx, top, hw, th, col);
+      if (snowy) {
+        tri(c, cx, top, hw * 0.38, th * 0.38, '#eef3fc');
+        c.strokeStyle = '#e6eefb'; c.lineWidth = 0.9; c.lineCap = 'round';
+        c.beginPath();
+        c.moveTo(cx - hw + 0.6, top + th - 0.2);
+        c.quadraticCurveTo(cx, top + th - 1.6, cx + hw - 0.6, top + th - 0.2);
+        c.stroke();
+      }
+    });
+  }
+
+  function chimneyTop(b) {
+    const cxRoof = b.x + b.w / 2, half = b.w / 2 + 2;
+    const d = Math.abs(b.x + b.chimney + 2 - cxRoof);
+    return GROUND - b.h - b.roofH + (d / half) * b.roofH - 5;
+  }
+
+  function snowRoof(c, x, w, top, n, roofCol, over) {
+    const cx = x + w / 2, half = w / 2 + over, apex = top - n;
+    tri(c, cx, apex, half, n, roofCol);
+    rect(c, x - over, top - 0.8, w + 2 * over, 0.8, '#2a1d1a');
+    // Schneedecke mit welliger Unterkante
+    const sh = n - 2.2, sHalf = half * sh / n;
+    tri(c, cx, apex, sHalf, sh, '#eef3fc');
+    c.fillStyle = '#cdd8ee';
+    c.beginPath(); c.moveTo(cx, apex); c.lineTo(cx + sHalf, apex + sh); c.lineTo(cx, apex + sh); c.closePath(); c.fill();
+    for (let bx = cx - sHalf + 1.2; bx < cx + sHalf - 0.8; bx += 2.4) {
+      circle(c, bx, apex + sh - 0.1, 1.1, bx < cx ? '#eef3fc' : '#cdd8ee');
+    }
+    // Eiszapfen
+    c.fillStyle = '#dbe6f7';
+    for (let ix = x + 1.5; ix < x + w - 1; ix += 3.7) {
+      const len = 1.2 + ((ix * 7) % 3) * 0.7;
+      c.beginPath(); c.moveTo(ix - 0.5, top); c.lineTo(ix + 0.5, top); c.lineTo(ix, top + len); c.closePath(); c.fill();
+    }
+  }
+
+  function texture(c, b, top) {
+    c.save();
+    c.beginPath(); c.rect(b.x, top, b.w, b.h); c.clip();
+    if (b.tex === 'planks') {
+      for (let y = top + 2.5; y < GROUND; y += 2.5) rect(c, b.x, y, b.w, 0.35, 'rgba(60, 30, 20, 0.35)');
+    } else if (b.tex === 'boards') {
+      for (let x = b.x + 2.2; x < b.x + b.w; x += 2.2) rect(c, x, top, 0.35, b.h, 'rgba(30, 50, 30, 0.35)');
+    } else if (b.tex === 'bricks') {
+      for (let y = top, row = 0; y < GROUND; y += 2, row++) {
+        rect(c, b.x, y, b.w, 0.3, 'rgba(70, 25, 20, 0.35)');
+        for (let x = b.x + (row % 2 ? 2 : 0); x < b.x + b.w; x += 4) rect(c, x, y, 0.3, 2, 'rgba(70, 25, 20, 0.3)');
+      }
+    } else if (b.tex === 'timber') {
+      const beam = '#5a3d2b';
+      [0, 13, 26].forEach(dy => rect(c, b.x, top + dy, b.w, 1, beam));
+      rect(c, b.x, top, 1, b.h, beam);
+      rect(c, b.x + b.w - 1, top, 1, b.h, beam);
+      rect(c, b.x + 13, top, 1, 26, beam);
+      line(c, b.x + 1, top + 26, b.x + 4.5, top + 14, beam, 0.9);
+      line(c, b.x + b.w - 1, top + 26, b.x + b.w - 4.5, top + 14, beam, 0.9);
+    }
+    c.restore();
+  }
+
+  function door(c, x, y, w, h) {
+    const r = w / 2;
+    c.fillStyle = '#4a2e1f';
+    c.beginPath(); c.moveTo(x, y + h); c.lineTo(x, y + r); c.arc(x + r, y + r, r, Math.PI, 0); c.lineTo(x + w, y + h); c.closePath(); c.fill();
+    c.fillStyle = '#5c3a27';
+    c.beginPath(); c.moveTo(x + 0.7, y + h); c.lineTo(x + 0.7, y + r); c.arc(x + r, y + r, r - 0.7, Math.PI, 0); c.lineTo(x + w - 0.7, y + h); c.closePath(); c.fill();
+    circle(c, x + w - 1.3, y + h * 0.6, 0.45, '#e8c25a');
+  }
+
+  function house(c, b) {
+    const top = GROUND - b.h;
+    const ct = chimneyTop(b);
+    rect(c, b.x + b.chimney, ct, 4, top - ct, '#7a3b30');
+    rect(c, b.x + b.chimney + 2.8, ct, 1.2, top - ct, '#5e2c24');
+    rect(c, b.x + b.chimney - 0.6, ct - 1.2, 5.2, 1.4, '#eef3fc');
+    circle(c, b.x + b.chimney + 0.4, ct - 1, 0.8, '#eef3fc');
+    circle(c, b.x + b.chimney + 3.6, ct - 1, 0.8, '#eef3fc');
+    rect(c, b.x, top, b.w, b.h, b.wall);
+    texture(c, b, top);
+    rect(c, b.x + b.w - 2, top, 2, b.h, b.shade);
+    if (b.door) {
+      const [dx, dw, dh] = b.door;
+      door(c, b.x + dx, GROUND - dh, dw, dh);
+      // Türkranz
+      c.strokeStyle = '#2e7d4f'; c.lineWidth = 0.9;
+      c.beginPath(); c.arc(b.x + dx + dw / 2, GROUND - dh + dw / 2 + 0.8, 1.2, 0, Math.PI * 2); c.stroke();
+      circle(c, b.x + dx + dw / 2, GROUND - dh + dw / 2 + 2.1, 0.4, '#c0392b');
+    }
+    snowRoof(c, b.x, b.w, top, b.roofH, b.roof, 2);
+  }
+
+  function church(c) {
+    const nTop = GROUND - NAVE.h;
+    rect(c, NAVE.x, nTop, NAVE.w, NAVE.h, NAVE.wall);
+    rect(c, NAVE.x + NAVE.w - 2, nTop, 2, NAVE.h, NAVE.shade);
+    snowRoof(c, NAVE.x, NAVE.w, nTop, NAVE.roofH, NAVE.roof, 2);
+
+    const tTop = GROUND - TOWER.h, cx = TOWER_CX;
+    rect(c, TOWER.x, tTop, TOWER.w, TOWER.h, TOWER.wall);
+    rect(c, TOWER.x + TOWER.w - 2, tTop, 2, TOWER.h, TOWER.shade);
+    rect(c, TOWER.x - 0.5, tTop, TOWER.w + 1, 1.5, '#b8b1a1');
+    // Turmspitze
+    const apex = tTop - TOWER.spireH;
+    tri(c, cx, apex, TOWER.w / 2 + 1, TOWER.spireH, '#3b475e');
+    c.fillStyle = '#2c3649';
+    c.beginPath(); c.moveTo(cx, apex); c.lineTo(cx + TOWER.w / 2 + 1, tTop); c.lineTo(cx, tTop); c.closePath(); c.fill();
+    for (let i = 1; i < 5; i++) {
+      const y = apex + i * TOWER.spireH / 5, hw = (TOWER.w / 2 + 1) * i / 5;
+      line(c, cx - hw + 0.3, y, cx - hw + 1.4, y, '#eef3fc', 0.6);
+    }
+    // Kreuz
+    line(c, cx, apex - 5, cx, apex, '#e8c25a', 0.8);
+    line(c, cx - 1.6, apex - 3.6, cx + 1.6, apex - 3.6, '#e8c25a', 0.8);
+    // Uhr
+    circle(c, cx, tTop + 22, 3.2, '#8a8474');
+    circle(c, cx, tTop + 22, 2.7, '#f1ecdf');
+    // Zeiger werden in der Animation mit der echten Uhrzeit gezeichnet
+    // Tür
+    door(c, cx - 3.5, GROUND - 12, 7, 12);
+    line(c, cx, GROUND - 8.5, cx, GROUND, '#3a2318', 0.5);
+  }
+
+  church(f);
+  fir(f, 80, GROUND + 1, 26, '#1f4d3a', true);
+  fir(f, 93, GROUND + 1, 19, '#24573f', true);
+  fir(f, 160, GROUND + 1, 15, '#1f4d3a', true);
+  buildings.forEach(b => { if (!b.church) house(f, b); });
+
+  // Wald an den Rändern
+  fir(f, -50, GROUND + 1, 20, '#24573f', true);
+  fir(f, -36, GROUND + 1, 31, '#1f4d3a', true);
+  fir(f, -19, GROUND + 1, 23, '#24573f', true);
+  fir(f, -6, GROUND + 1, 14, '#1f4d3a', true);
+  fir(f, 276, GROUND + 1, 24, '#1f4d3a', true);
+  fir(f, 291, GROUND + 1, 32, '#24573f', true);
+  fir(f, 307, GROUND + 1, 21, '#1f4d3a', true);
+
+  // Laterne mit warmem Schein
+  const lx = 262; // Schein und Glas werden in der Animation gezeichnet (tagsüber ist die Laterne aus)
+  rect(f, lx - 0.7, 120, 1.4, 20, '#2b2f3a');
+  rect(f, lx - 2, 138.5, 4, 1.5, '#2b2f3a');
+  rect(f, lx - 2.8, 113.5, 5.6, 1, '#2b2f3a');
+  rect(f, lx - 2.8, 119.5, 5.6, 1, '#2b2f3a');
+  tri(f, lx, 110.5, 3.4, 3, '#2b2f3a');
+  rect(f, lx - 2.6, 112.6, 5.2, 0.9, '#eef3fc');
+
+  // Fensterrahmen (statisch) und Schnee auf den Fensterbänken
+  function windowPath(c, w) {
+    c.beginPath();
+    if (w.kind === 'rect') {
+      c.rect(w.x, w.y, w.w, w.h);
+    } else if (w.kind === 'arch') {
+      const r = w.w / 2;
+      c.moveTo(w.x, w.y + w.h); c.lineTo(w.x, w.y + r); c.arc(w.x + r, w.y + r, r, Math.PI, 0); c.lineTo(w.x + w.w, w.y + w.h); c.closePath();
+    } else {
+      c.arc(w.x + w.w / 2, w.y + w.h / 2, w.w / 2, 0, Math.PI * 2);
+    }
+  }
+  windows.forEach(w => {
+    f.fillStyle = 'rgba(40, 25, 20, 0.55)';
+    if (w.kind === 'round') {
+      circle(f, w.x + 2.5, w.y + 2.5, 3.2, f.fillStyle);
+    } else {
+      f.save(); f.translate(-0.6, -0.6);
+      windowPath(f, { x: w.x, y: w.y, w: w.w + 1.2, h: w.h + 1.2, kind: w.kind });
+      f.fill(); f.restore();
+    }
+    rect(f, w.x - 1, w.y + w.h + 0.4, w.w + 2, 1, '#eef3fc');
+    rect(f, w.x - 1, w.y + w.h + 1.3, w.w + 2, 0.4, '#b9c6e0');
+  });
+
+  // Boden mit Schneeverwehungen
+  function groundY(x) { return GROUND - 0.8 + Math.sin(x * 0.08) * 0.5 - Math.max(0, Math.sin(x * 0.19 + 1)) * 1.1; }
+  const gGrad = f.createLinearGradient(0, GROUND - 2, 0, H);
+  gGrad.addColorStop(0, '#f2f6fd');
+  gGrad.addColorStop(0.5, '#dce5f5');
+  gGrad.addColorStop(1, '#c5d2eb');
+  f.beginPath();
+  f.moveTo(X0, H);
+  for (let x = X0; x <= X1; x += 1) f.lineTo(x, groundY(x));
+  f.lineTo(X1, H);
+  f.closePath();
+  f.fillStyle = gGrad;
+  f.fill();
+  for (let i = 0; i < 40; i++) {
+    const x = X0 + Math.random() * W, y = 146 + Math.random() * 28;
+    f.fillStyle = 'rgba(150, 170, 210, 0.35)';
+    f.beginPath(); f.ellipse(x, y, 1.5 + Math.random() * 2, 0.4, 0, 0, Math.PI * 2); f.fill();
+  }
+
+  // Zaun
+  for (let x = 162; x < 254; x += 7) {
+    rect(f, x, 146, 1.8, 9, '#6a4a35');
+    rect(f, x + 1.2, 146, 0.6, 9, '#553a29');
+    circle(f, x + 0.9, 145.8, 1.2, '#f6f9fe');
+  }
+  rect(f, 162, 148, 91, 1, '#7d5a42');
+  rect(f, 162, 152, 91, 1, '#7d5a42');
+  rect(f, 162, 147.3, 91, 0.8, '#eef3fc');
+
+  // Schlitten
+  const sl = -44;
+  line(f, sl, 162, sl + 14, 162, '#7a3b30', 0.8);
+  line(f, sl + 14, 162, sl + 16, 160, '#7a3b30', 0.8);
+  rect(f, sl + 2, 158.5, 11, 1.6, '#b03030');
+  rect(f, sl + 3, 160, 0.8, 2, '#7a3b30');
+  rect(f, sl + 11, 160, 0.8, 2, '#7a3b30');
+  rect(f, sl + 2, 157.8, 11, 0.8, '#eef3fc');
+  line(f, sl + 16, 160, sl + 22, 157, '#5a3d2b', 0.5);
+
+  // Der Schneemann wird in der Animation gezeichnet (er ist anklickbar).
+  const sx = 64;
+
+  // ---------- Rauch aus den Schornsteinen ----------
+  const chimneys = [];
+  buildings.forEach((b, bi) => {
+    if (b.church) return;
+    if (windows.some(w => (w.b === bi ? w.lit : false))) chimneys.push({ x: b.x + b.chimney + 2, y: chimneyTop(b) - 2 });
+  });
+  const smoke = [];
+
+  // ---------- Schneeflocken ----------
+  const snow = [];
+  for (let i = 0; i < 90; i++) {
+    const r = 0.3 + Math.random() * 0.7;
+    snow.push({ x: X0 + Math.random() * W, y: Math.random() * H, r, sp: 0.08 + r * 0.3,
+      ph: Math.random() * 7, a: 0.55 + Math.random() * 0.45 });
+  }
+
+  // ---------- Fenster zeichnen ----------
+  function drawWindow(w, t, L) {
+    const cx = w.x + w.w / 2, cy = w.y + w.h / 2;
+    const lit = w.lit && !fensterAus(w, t);
+    if (lit) {
+      let pulse = 0;
+      if (w.isNew) { if (geoeffnet.indexOf(w.day) === -1) pulse = 0.5 + 0.5 * Math.sin(t * 3); }
+      if (w.idx === hovered) pulse = 1;
+      const rad = (7 + pulse * 4) * (1 - 0.25 * L.day);
+      const glow = ctx.createRadialGradient(cx, cy, 1, cx, cy, rad);
+      glow.addColorStop(0, 'rgba(255, 200, 90, ' + (0.45 + pulse * 0.3 - 0.1 * L.day) + ')');
+      glow.addColorStop(1, 'rgba(255, 200, 90, 0)');
+      ctx.fillStyle = glow;
+      ctx.fillRect(cx - rad, cy - rad, rad * 2, rad * 2);
+    }
+    ctx.save();
+    windowPath(ctx, w);
+    ctx.clip();
+    if (lit) {
+      const flick = Math.sin(t * 7 + w.phase) + Math.sin(t * 13 + w.phase * 2);
+      const glass = ctx.createRadialGradient(cx, cy + 1, 0.5, cx, cy, w.h * 0.8);
+      glass.addColorStop(0, '#fff2b8');
+      glass.addColorStop(1, flick > 1.6 ? '#eab347' : '#ffcc55');
+      ctx.fillStyle = glass;
+      ctx.fillRect(w.x, w.y, w.w, w.h);
+      rect(ctx, cx - 0.3, w.y, 0.6, w.h, '#9c6424');
+      rect(ctx, w.x, w.y + (w.kind === 'arch' ? 4 : w.h / 2 - 0.5), w.w, 0.6, '#9c6424');
+    } else {
+      rect(ctx, w.x, w.y, w.w, w.h, w.idx === hovered ? '#2a3866' : mix('#1b2442', '#46567a', L.day));
+      ctx.strokeStyle = 'rgba(120, 140, 200, 0.35)'; ctx.lineWidth = 0.5;
+      ctx.beginPath(); ctx.moveTo(w.x + 0.5, w.y + 2.5); ctx.lineTo(w.x + 2.5, w.y + 0.5); ctx.stroke();
+      rect(ctx, cx - 0.3, w.y, 0.6, w.h, '#33406a');
+      rect(ctx, w.x, w.y + (w.kind === 'arch' ? 4 : w.h / 2 - 0.5), w.w, 0.6, '#33406a');
+    }
+    ctx.restore();
+  }
+
+  // ---------- Weihnachtsstern über dem Kirchturm ----------
+  function drawBigStar(t, L) {
+    const cx = TOWER_CX, cy = 40;
+    const p = 0.5 + 0.5 * Math.sin(t * 2);
+    const glow = ctx.createRadialGradient(cx, cy, 0.5, cx, cy, 18);
+    glow.addColorStop(0, 'rgba(255, 226, 122, ' + (0.45 + p * 0.2) * (1 - 0.45 * L.day) + ')');
+    glow.addColorStop(1, 'rgba(255, 226, 122, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(cx - 18, cy - 18, 36, 36);
+    const R = 8 + p * 1.5, R2 = 3.6, r = 1.2;
+    ctx.beginPath();
+    for (let i = 0; i < 16; i++) {
+      const ang = i * Math.PI / 8 - Math.PI / 2;
+      const rad = i % 2 ? r : (i % 4 === 0 ? R : R2);
+      ctx.lineTo(cx + Math.cos(ang) * rad, cy + Math.sin(ang) * rad);
+    }
+    ctx.closePath();
+    ctx.fillStyle = '#ffe27a';
+    ctx.fill();
+    circle(ctx, cx, cy, 1.3, '#fffbe6');
+  }
+
+  // ---------- Laterne ----------
+  function drawLamp(L) {
+    const an = 1 - smooth(0.35, 0.8, L.day); // brennt in der Dämmerung und nachts
+    if (an > 0.01) {
+      const lampGlow = ctx.createRadialGradient(lx, 117, 1, lx, 117, 16);
+      lampGlow.addColorStop(0, 'rgba(255, 210, 110, ' + (0.55 * an) + ')');
+      lampGlow.addColorStop(1, 'rgba(255, 210, 110, 0)');
+      rect(ctx, lx - 16, 101, 32, 32, lampGlow);
+    }
+    rect(ctx, lx - 2.2, 114.5, 4.4, 5, mix('#c9d2de', '#ffd27a', an));
+  }
+
+  // ---------- Kirchturmuhr mit echter Uhrzeit ----------
+  function drawClock(h) {
+    const cx = TOWER_CX, cy = GROUND - TOWER.h + 22;
+    const aH = (h % 12) / 12 * Math.PI * 2, aM = (h % 1) * Math.PI * 2;
+    line(ctx, cx, cy, cx + Math.sin(aH) * 1.4, cy - Math.cos(aH) * 1.4, '#3b475e', 0.55);
+    line(ctx, cx, cy, cx + Math.sin(aM) * 2.2, cy - Math.cos(aM) * 2.2, '#3b475e', 0.4);
+  }
+
+  // ---------- Schneemann (anklickbar: winkt oder tanzt abwechselnd) ----------
+  const SM_DAUER = 2.8, SM_FLOSS = 6;
+  function smDauer() { return sm.art === 'floss' ? SM_FLOSS : SM_DAUER; }
+  const sm = { start: -100, art: 'tanzen' };
+  function schneemannKlick(t) {
+    if (t - sm.start < smDauer()) return;
+    sm.art = sm.art === 'winken' ? 'tanzen' : 'winken';
+    sm.start = t;
+  }
+  function kugel(cx, cy, r) {
+    const g = ctx.createRadialGradient(cx - r * 0.4, cy - r * 0.4, r * 0.2, cx, cy, r);
+    g.addColorStop(0, '#ffffff');
+    g.addColorStop(1, '#c8d5ee');
+    circle(ctx, cx, cy, r + 0.5, '#aebdde');
+    circle(ctx, cx, cy, r, g);
+  }
+  function rot(vx, vy, a) { return [vx * Math.cos(a) - vy * Math.sin(a), vx * Math.sin(a) + vy * Math.cos(a)]; }
+  function ast(px, py, vx, vy, a, zweig) {
+    const [ex, ey] = rot(vx, vy, a);
+    line(ctx, px, py, px + ex, py + ey, '#5a3d2b', 0.8);
+    if (zweig) {
+      const [zx, zy] = rot(ex * 0.25, ey * 0.25, zweig);
+      line(ctx, px + ex * 0.7, py + ey * 0.7, px + ex * 0.7 + zx, py + ey * 0.7 + zy, '#5a3d2b', 0.6);
+    }
+  }
+  function blase(x, y, text, alpha) {
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.font = 'bold 5px sans-serif';
+    const bw = ctx.measureText(text).width + 5, bh = 8, r = 3;
+    ctx.fillStyle = '#fffaf0';
+    ctx.beginPath();
+    ctx.moveTo(x + r, y); ctx.lineTo(x + bw - r, y); ctx.arc(x + bw - r, y + r, r, -Math.PI / 2, 0);
+    ctx.lineTo(x + bw, y + bh - r); ctx.arc(x + bw - r, y + bh - r, r, 0, Math.PI / 2);
+    ctx.lineTo(x + 5, y + bh); ctx.lineTo(x + 1, y + bh + 3); ctx.lineTo(x + 2.5, y + bh);
+    ctx.lineTo(x + r, y + bh); ctx.arc(x + r, y + bh - r, r, Math.PI / 2, Math.PI);
+    ctx.lineTo(x, y + r); ctx.arc(x + r, y + r, r, Math.PI, Math.PI * 1.5);
+    ctx.closePath(); ctx.fill();
+    ctx.fillStyle = '#1b2442';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, x + 2.5, y + bh / 2 + 0.3);
+    ctx.restore();
+  }
+  function drawSnowman(t) {
+    const a = t - sm.start, aktiv = a >= 0 && a < smDauer();
+    const k = aktiv ? Math.max(0, Math.min(1, a / 0.2, (smDauer() - a) / 0.3)) : 0;
+    let hop = 0, dxM = 0, dxK = 0, armL = 0, armR = 0, kipp = 0;
+    if (aktiv && sm.art === 'tanzen') {
+      hop = Math.abs(Math.sin(a * 7)) * 2.6 * k;
+      kipp = Math.sin(a * 7) * 0.08 * k;
+      dxM = Math.sin(a * 7) * 1.2 * k;
+      dxK = Math.sin(a * 7 - 0.7) * 2.2 * k;
+      armR = (-0.7 + Math.sin(a * 14) * 0.6) * k;
+      armL = (0.7 - Math.sin(a * 14) * 0.6) * k;
+    } else if (aktiv && sm.art === 'floss') {
+      // Floss-Tanz: beide Arme schwingen gemeinsam von Seite zu Seite, die Hüfte in die Gegenrichtung
+      const q = Math.sin(a * 8);
+      const winkel = (vx, vy) => { let d = Math.atan2(4.5, q * 7.5) - Math.atan2(vy, vx); while (d > Math.PI) d -= 2 * Math.PI; while (d < -Math.PI) d += 2 * Math.PI; return d * k; };
+      armL = winkel(-7, -5); armR = winkel(7, -4);
+      dxM = -q * 1.8 * k; dxK = -q * 0.6 * k;
+      hop = Math.abs(Math.cos(a * 8)) * 0.6 * k;
+    } else if (aktiv) {
+      armR = (-1.5 + Math.sin(a * 13) * 0.45) * k; // rechter Arm hoch und winken
+      dxK = Math.sin(a * 13) * 0.4 * k;
+    }
+    // Schatten
+    ctx.fillStyle = 'rgba(110, 130, 180, 0.3)';
+    ctx.beginPath(); ctx.ellipse(sx, 169.3, 8 - hop, 1.4, 0, 0, Math.PI * 2); ctx.fill();
+
+    ctx.save();
+    ctx.translate(sx, 169 - hop);
+    ctx.rotate(kipp);
+    ctx.translate(-sx, -169);
+    const floss = aktiv && sm.art === 'floss';
+    const arme = () => {
+      ast(sx - 4 + dxM, 151, -7, -5, armL, 0.9);
+      ast(sx + 4 + dxM, 151, 7, -4, armR, aktiv && sm.art === 'winken' ? -0.9 : 0);
+    };
+    if (!floss) arme();
+    kugel(sx, 162, 7);
+    kugel(sx + dxM, 152, 5);
+    const hx = sx + dxK;
+    kugel(hx, 144.5, 4);
+    rect(ctx, hx - 4.5, 140, 9, 1, '#1d1d24');
+    rect(ctx, hx - 3, 134.5, 6, 5.5, '#1d1d24');
+    rect(ctx, hx - 3, 138, 6, 1, '#b03030');
+    circle(ctx, hx - 1.5, 143.6, 0.55, '#1d1d24');
+    circle(ctx, hx + 1.5, 143.6, 0.55, '#1d1d24');
+    ctx.fillStyle = '#ee8a2a';
+    ctx.beginPath(); ctx.moveTo(hx, 144.8); ctx.lineTo(hx + 4, 145.6); ctx.lineTo(hx, 146.2); ctx.closePath(); ctx.fill();
+    // Mund: beim Winken und Tanzen ein breiteres Lächeln
+    [[-1.8, 147.2], [-0.6, 147.6], [0.6, 147.6], [1.8, 147.2]].forEach(([dx, y]) => circle(ctx, hx + dx * (1 + 0.25 * k), y + Math.abs(dx) * -0.25 * k, 0.3, '#1d1d24'));
+    const mx = sx + (dxM + dxK) / 2;
+    ctx.fillStyle = '#b03030';
+    ctx.beginPath(); ctx.ellipse(mx, 148.8, 5, 1.3, 0, 0, Math.PI * 2); ctx.fill();
+    rect(ctx, mx + 1.5, 149, 2, 5, '#b03030');
+    rect(ctx, mx + 1.5, 152.5, 2, 0.5, '#8a2222');
+    circle(ctx, sx + dxM, 152, 0.6, '#1d1d24');
+    circle(ctx, sx + dxM, 155, 0.6, '#1d1d24');
+    circle(ctx, sx, 160, 0.6, '#1d1d24');
+    if (floss) arme(); // beim Floss schwingen die Arme vor dem Körper
+    ctx.restore();
+
+    if (aktiv) blase(sx + 9, 124 - hop, sm.art === 'winken' ? 'Hallo!' : sm.art === 'floss' ? '♪ Floss! ♪' : '♪ ♫ ♪', k);
+  }
+  function schneemannAn(x, y) { return x > sx - 12 && x < sx + 12 && y > 133 && y < 170; }
+
+  // ---------- Kinder mit Schneeballschlacht ----------
+  const kinder = [
+    { x: 8,   fuss: 168, dir: 1,  jacke: '#c0392b', muetze: '#2e6fb8', schal: '#e8b53a', hose: '#2b3550', haut: '#f2c9a0' },
+    { x: 28,  fuss: 160, dir: 1,  jacke: '#2e7d4f', muetze: '#e8b53a', schal: '#c0392b', hose: '#3a2f2a', haut: '#a86f4c' },
+    { x: 112, fuss: 166, dir: -1, jacke: '#2e6fb8', muetze: '#c0392b', schal: '#eef3fc', hose: '#2b3550', haut: '#d9a77c' },
+    { x: 132, fuss: 159, dir: -1, jacke: '#8a4fb8', muetze: '#2e7d4f', schal: '#e8b53a', hose: '#3a2f2a', haut: '#f5d2b3' }
+  ];
+  const DAUER = { holen: 0.8, zielen: 0.4, werfen: 0.22, getroffen: 0.6 };
+  const TEMPO = 16; // Gehgeschwindigkeit
+  function spielzeit(k, h) { return h >= KINDER_VON + k.versatz && h < KINDER_BIS + k.versatz; }
+  kinder.forEach((k, i) => {
+    k.spot = k.x;
+    k.heim = k.dir === 1 ? X0 - 8 : X1 + 8;       // links bzw. rechts aus dem Bild hinaus
+    k.versatz = i * 0.02;                          // nicht alle brechen in derselben Minute auf
+    k.x = spielzeit(k, stunde()) ? k.spot : k.heim;
+    k.blick = k.dir; k.lauf = 0;
+    k.zustand = k.x === k.spot ? 'warten' : 'zuhause'; k.zeit = 0.4 + i * 0.8 + Math.random(); k.ph = Math.random() * 6;
+  });
+  const baelle = [], spritzer = [];
+
+  // Nur wer auf seinem Platz steht, spielt mit (nicht beim Gehen und nicht zu Hause)
+  function imSpiel(k) { return k.zustand !== 'gehen' && k.zustand !== 'zuhause'; }
+  function dunkler(c) { return mix(c, '#000000', 0.25); }
+  function wirf(k) {
+    const gegner = kinder.filter(o => o.dir !== k.dir && imSpiel(o));
+    if (!gegner.length) return;
+    const o = gegner[Math.floor(Math.random() * gegner.length)];
+    const x0 = k.x - k.dir * 2, y0 = k.fuss - 15.5;
+    const treffer = Math.random() < 0.55;
+    const x1 = treffer ? o.x : o.x + k.dir * (6 + Math.random() * 12);
+    const y1 = treffer ? o.fuss - 10 : o.fuss + 1 + Math.random() * 3;
+    const dist = Math.abs(x1 - x0);
+    baelle.push({ x0, y0, x1, y1, p: 0, dauer: 0.8 + dist / 160, H: 14 + dist * 0.18, ziel: treffer ? o : null });
+  }
+  function spritz(x, y, n) {
+    for (let i = 0; i < n; i++) {
+      spritzer.push({ x, y, vx: (Math.random() - 0.5) * 30, vy: -5 - Math.random() * 22, life: 0.45 + Math.random() * 0.25 });
+    }
+  }
+  function updateKinder(dt, h) {
+    kinder.forEach(k => {
+      // Kommen und Gehen
+      const ziel = spielzeit(k, h) ? k.spot : k.heim;
+      if (Math.abs(k.x - ziel) > 0.05) {
+        k.zustand = 'gehen';
+        k.blick = ziel > k.x ? 1 : -1;
+        const schritt = Math.min(TEMPO * dt, Math.abs(ziel - k.x));
+        k.x += k.blick * schritt;
+        k.lauf += dt;
+        return;
+      }
+      if (ziel === k.heim) { k.zustand = 'zuhause'; k.blick = k.dir; return; } // zu Hause: wirft nicht, wird nicht gezeichnet
+      if (!imSpiel(k)) { k.blick = k.dir; k.zustand = 'warten'; k.zeit = 0.5 + Math.random() * 1.5; }
+      k.zeit -= dt;
+      if (k.zeit > 0) return;
+      if (k.zustand === 'warten') { k.zustand = 'holen'; k.zeit = DAUER.holen; }
+      else if (k.zustand === 'holen') { k.zustand = 'zielen'; k.zeit = DAUER.zielen; }
+      else if (k.zustand === 'zielen') { k.zustand = 'werfen'; k.zeit = DAUER.werfen; wirf(k); }
+      else { k.zustand = 'warten'; k.zeit = 0.8 + Math.random() * 2.5; }
+    });
+    for (let i = baelle.length - 1; i >= 0; i--) {
+      const b = baelle[i];
+      b.p += dt / b.dauer;
+      if (b.p >= 1) {
+        spritz(b.x1, b.y1, b.ziel ? 10 : 7);
+        if (b.ziel && imSpiel(b.ziel)) { b.ziel.zustand = 'getroffen'; b.ziel.zeit = DAUER.getroffen; }
+        baelle.splice(i, 1);
+      }
+    }
+    for (let i = spritzer.length - 1; i >= 0; i--) {
+      const sp = spritzer[i];
+      sp.life -= dt;
+      if (sp.life <= 0) { spritzer.splice(i, 1); continue; }
+      sp.vy += 80 * dt;
+      sp.x += sp.vx * dt;
+      sp.y += sp.vy * dt;
+    }
+  }
+  // Arm: Winkel 0 = hängt nach unten, PI/2 = nach vorn, PI = nach oben, größer = nach hinten
+  function arm(sx0, sy0, a, col, faust, ball) {
+    const hx = sx0 + Math.sin(a) * 4.8, hy = sy0 + Math.cos(a) * 4.8;
+    line(ctx, sx0, sy0, hx, hy, col, 1.5);
+    circle(ctx, hx, hy, 0.85, faust);
+    if (ball) circle(ctx, hx, hy - 0.4, 1.05, '#ffffff');
+  }
+  function drawKid(k, t) {
+    let hocke = 0, vorn = 0.35 + Math.sin(t * 2 + k.ph) * 0.1, hinten = 0.2, lehne = 0, ball = false;
+    const bob = k.zustand === 'warten' ? Math.sin(t * 3 + k.ph) * 0.3 : 0;
+    if (k.zustand === 'holen') {
+      const p = 1 - k.zeit / DAUER.holen;
+      hocke = Math.sin(p * Math.PI);
+      lehne = hocke * 0.3;
+      vorn = 0.35 - hocke * 0.2; hinten = 0.2 + hocke * 0.3;
+      ball = p > 0.55;
+    } else if (k.zustand === 'zielen') {
+      const p = 1 - k.zeit / DAUER.zielen;
+      vorn = 0.3 + p * 3.4; hinten = 0.4 + p * 1.0; lehne = -p * 0.12; ball = true;
+    } else if (k.zustand === 'werfen') {
+      const p = 1 - k.zeit / DAUER.werfen;
+      vorn = 3.7 - p * 2.5; hinten = 1.4 - p * 1.0; lehne = -0.12 + p * 0.3;
+    } else if (k.zustand === 'getroffen') {
+      const p = Math.sin((1 - k.zeit / DAUER.getroffen) * Math.PI);
+      lehne = -p * 0.35; vorn = 0.35 + p * 2.3; hinten = 0.2 + p * 2.1;
+    }
+    if (k.zustand === 'zuhause') return;
+    let bein = 0, hub = 0;
+    if (k.zustand === 'gehen') {
+      if (k.x < X0 - 6 || k.x > X1 + 6) return;    // außerhalb des Bildes nichts zeichnen
+      const sw = Math.sin(k.lauf * 11);
+      bein = sw * 1.1; hub = -Math.abs(sw) * 0.4;
+      vorn = 0.3 - sw * 0.55; hinten = 0.3 + sw * 0.55;
+    }
+    ctx.fillStyle = 'rgba(110, 130, 180, 0.3)';
+    ctx.beginPath(); ctx.ellipse(k.x, k.fuss + 0.3, 4.5, 1, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.save();
+    ctx.translate(k.x, k.fuss);
+    ctx.scale(k.blick, 1);
+    ctx.rotate(lehne);
+    // Stiefel und Beine (beim Gehen gegengleich)
+    rect(ctx, -2.8 - bein, -1.6, 2.5, 1.6, '#2b2b33');
+    rect(ctx, 0.4 + bein, -1.6, 2.7, 1.6, '#2b2b33');
+    const bl = 4.4 - hocke * 3.2;
+    rect(ctx, -2.5 - bein * 0.6, -1.6 - bl, 1.9, bl, k.hose);
+    rect(ctx, 0.7 + bein * 0.6, -1.6 - bl, 1.9, bl, k.hose);
+    ctx.translate(0, -1.6 - bl + bob + hub);
+    // hinterer Arm
+    arm(-0.6, -5.2, hinten, dunkler(k.jacke), dunkler(k.muetze), false);
+    // Jacke
+    ctx.fillStyle = k.jacke;
+    ctx.beginPath();
+    ctx.moveTo(-3, 0.4); ctx.lineTo(-3, -5); ctx.quadraticCurveTo(-3, -6.6, -1.4, -6.6);
+    ctx.lineTo(1.4, -6.6); ctx.quadraticCurveTo(3, -6.6, 3, -5); ctx.lineTo(3, 0.4); ctx.closePath(); ctx.fill();
+    rect(ctx, -3, -0.3, 6, 0.8, dunkler(k.jacke));
+    // Schal
+    rect(ctx, -2.6, -7.2, 5.2, 1.4, k.schal);
+    rect(ctx, -2.4, -6.2, 1.3, 3, k.schal);
+    // Kopf
+    circle(ctx, 0.3, -9.6, 2.5, k.haut);
+    circle(ctx, 1.5, -9.8, 0.32, '#1d1d24');
+    circle(ctx, 1.7, -8.8, 0.55, 'rgba(230, 110, 110, 0.45)');
+    // Mütze mit Bommel
+    ctx.fillStyle = k.muetze;
+    ctx.beginPath(); ctx.arc(0.3, -10.2, 2.65, Math.PI, 0); ctx.closePath(); ctx.fill();
+    rect(ctx, -2.5, -10.6, 5.6, 1, '#eef3fc');
+    circle(ctx, 0, -13.1, 0.95, '#eef3fc');
+    // vorderer Arm
+    arm(0.6, -5.2, vorn, k.jacke, k.muetze, ball);
+    ctx.restore();
+  }
+  function drawSchneeballschlacht(t) {
+    kinder.forEach(k => drawKid(k, t));
+  }
+  function drawBaelle() {
+    baelle.forEach(b => {
+      const x = b.x0 + (b.x1 - b.x0) * b.p;
+      const y = b.y0 + (b.y1 - b.y0) * b.p - Math.sin(b.p * Math.PI) * b.H;
+      circle(ctx, x, y, 1.5, '#8a9cc4');
+      circle(ctx, x - 0.15, y - 0.15, 1.2, '#ffffff');
+    });
+    spritzer.forEach(sp => {
+      ctx.globalAlpha = Math.min(1, sp.life * 2.5);
+      circle(ctx, sp.x, sp.y, 0.5, '#ffffff');
+    });
+    ctx.globalAlpha = 1;
+  }
+
+  // ---------- Weihnachtselfen (tanzen nachts neben dem Schneemann) ----------
+  function elfenzeit(h) {
+    return ELFEN_VON > ELFEN_BIS ? (h >= ELFEN_VON || h < ELFEN_BIS) : (h >= ELFEN_VON && h < ELFEN_BIS);
+  }
+  const elfen = [
+    { x: sx - 31, fuss: 160, dir: 1,  kittel: '#c0392b', muetze: '#2e8b4f', streifen: '#2e8b4f', haut: '#f5d2b3', ph: 1.7 },
+    { x: sx - 20, fuss: 166, dir: 1,  kittel: '#2e8b4f', muetze: '#c0392b', streifen: '#c0392b', haut: '#d9a77c', ph: 0 },
+    { x: sx + 20, fuss: 165, dir: -1, kittel: '#2e8b4f', muetze: '#c0392b', streifen: '#c0392b', haut: '#f2c9a0', ph: 2.9 },
+    { x: sx + 31, fuss: 159, dir: -1, kittel: '#c0392b', muetze: '#2e8b4f', streifen: '#2e8b4f', haut: '#a86f4c', ph: 4.3 }
+  ];
+  let elfenSicht = elfenzeit(stunde()) ? 1 : 0;   // 0 = nicht da, 1 = ganz da (dazwischen: erscheinen bzw. verschwinden)
+  const funken = [], noten = [];
+  let notenUhr = 0;
+  function updateElfen(dt, h) {
+    const ziel = elfenzeit(h) ? 1 : 0;
+    if (elfenSicht !== ziel) {
+      elfenSicht = ziel > elfenSicht ? Math.min(1, elfenSicht + dt / 1.2) : Math.max(0, elfenSicht - dt / 1.2);
+      // Beim Erscheinen und Verschwinden glitzert es
+      elfen.forEach(e => {
+        if (Math.random() < 0.5) funken.push({ x: e.x + (Math.random() - 0.5) * 10, y: e.fuss - Math.random() * 15,
+          vy: -4 - Math.random() * 8, life: 0.6 + Math.random() * 0.6, max: 1.2, ph: Math.random() * 6 });
+      });
+    }
+    if (elfenSicht > 0.5) {
+      notenUhr -= dt;
+      if (notenUhr <= 0) {
+        notenUhr = 0.7 + Math.random() * 0.9;
+        const e = elfen[Math.floor(Math.random() * elfen.length)];
+        noten.push({ x: e.x, y: e.fuss - 17, life: 2.4, ph: Math.random() * 6, z: Math.random() < 0.5 ? '♪' : '♫' });
+      }
+    }
+    for (let i = funken.length - 1; i >= 0; i--) {
+      const f = funken[i];
+      f.life -= dt;
+      if (f.life <= 0) { funken.splice(i, 1); continue; }
+      f.y += f.vy * dt;
+    }
+    for (let i = noten.length - 1; i >= 0; i--) {
+      const n = noten[i];
+      n.life -= dt;
+      if (n.life <= 0) { noten.splice(i, 1); continue; }
+      n.y -= 6 * dt;
+    }
+  }
+  function drawElf(e, t) {
+    const b = (t + e.ph * 0.13) * 5.2;          // Takt (alle tanzen fast im Gleichtakt)
+    const kick = Math.sin(b);
+    // ab und zu ein großer Luftsprung mit Grätsche; im höchsten Punkt dreht sich der Elf um
+    const z = (t + e.ph) % 6;
+    const sprung = z < 0.8 ? Math.sin(z / 0.8 * Math.PI) : 0;
+    const hop = sprung > 0 ? sprung * 7 : Math.abs(Math.sin(b)) * 2.4;
+    const wende = Math.floor((t + e.ph - 0.4) / 6) % 2 === 0 ? 1 : -1;
+    const pop = 0.6 + 0.4 * elfenSicht;           // wächst beim Erscheinen aus dem Glitzer
+    ctx.save();
+    ctx.globalAlpha = elfenSicht;
+    ctx.fillStyle = 'rgba(110, 130, 180, 0.3)';
+    ctx.beginPath(); ctx.ellipse(e.x, e.fuss + 0.3, 3.6 - hop * 0.4, 0.8, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.translate(e.x, e.fuss - hop);
+    ctx.scale(e.dir * wende * pop, pop);
+    ctx.rotate(sprung > 0 ? 0 : Math.sin(b) * 0.1);
+    // Beine mit Ringelstrümpfen, abwechselnd hochgeworfen
+    const beinH = sprung > 0 ? sprung * 0.8 : -(kick > 0 ? kick : 0) * 0.9;
+    const beinV = sprung > 0 ? -sprung * 0.8 : -(kick < 0 ? -kick : 0) * 0.9;
+    [[-1.3, beinH], [0.5, beinV]].forEach(([lx, w]) => {
+      ctx.save();
+      ctx.translate(lx + 0.4, -3.2);
+      ctx.rotate(w);
+      rect(ctx, -0.45, 0, 0.9, 3.2, '#f6f9fe');
+      rect(ctx, -0.45, 0.6, 0.9, 0.6, e.streifen);
+      rect(ctx, -0.45, 1.8, 0.9, 0.6, e.streifen);
+      // Schnabelschuh mit eingerollter Spitze
+      ctx.fillStyle = '#5a3d2b';
+      ctx.beginPath(); ctx.moveTo(-0.9, 3.2); ctx.lineTo(1.2, 3.2); ctx.quadraticCurveTo(2.6, 3.2, 2.8, 2.1);
+      ctx.lineTo(2.2, 2.6); ctx.lineTo(-0.9, 2.5); ctx.closePath(); ctx.fill();
+      circle(ctx, 2.8, 2, 0.35, '#e8b53a');
+      ctx.restore();
+    });
+    // Arme: hoch über dem Kopf und im Takt schwingend
+    const schwung = Math.sin(b * 2) * 0.5 * (1 - sprung), hoch = sprung * 0.4; // beim Luftsprung beide Arme ganz hoch
+    {
+      const ax = -1.4, a = 2.6 + schwung + hoch;
+      const hx = ax - Math.sin(a) * 3.4, hy = -6.6 + Math.cos(a) * 3.4;
+      line(ctx, ax, -6.6, hx, hy, mix(e.kittel, '#000000', 0.25), 1.1);
+      circle(ctx, hx, hy, 0.6, e.haut);
+    }
+    // Kittel mit Zackensaum und Gürtel
+    ctx.fillStyle = e.kittel;
+    ctx.beginPath();
+    ctx.moveTo(-1.6, -7.6); ctx.lineTo(1.6, -7.6); ctx.lineTo(2.6, -3.2);
+    ctx.lineTo(1.7, -2.4); ctx.lineTo(0.9, -3.2); ctx.lineTo(0, -2.4); ctx.lineTo(-0.9, -3.2); ctx.lineTo(-1.7, -2.4); ctx.lineTo(-2.6, -3.2);
+    ctx.closePath(); ctx.fill();
+    rect(ctx, -2, -5.2, 4, 0.7, '#1d1d24');
+    rect(ctx, -0.5, -5.3, 1, 0.9, '#e8b53a');
+    // Kragen
+    ctx.fillStyle = '#f6f9fe';
+    ctx.beginPath(); ctx.moveTo(-2, -7.8); ctx.lineTo(2, -7.8); ctx.lineTo(0, -6.6); ctx.closePath(); ctx.fill();
+    // Kopf mit spitzen Ohren
+    ctx.fillStyle = e.haut;
+    ctx.beginPath(); ctx.moveTo(-1.6, -9.6); ctx.lineTo(-3.2, -11); ctx.lineTo(-1.4, -10.5); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(1.6, -9.6); ctx.lineTo(3.2, -11); ctx.lineTo(1.4, -10.5); ctx.closePath(); ctx.fill();
+    circle(ctx, 0, -9.6, 2, e.haut);
+    circle(ctx, 0.8, -9.9, 0.3, '#1d1d24');
+    circle(ctx, -0.6, -9.9, 0.3, '#1d1d24');
+    circle(ctx, 1.2, -9.1, 0.45, 'rgba(230, 110, 110, 0.5)');
+    circle(ctx, -1, -9.1, 0.45, 'rgba(230, 110, 110, 0.5)');
+    // Zipfelmütze, deren Spitze im Takt wippt
+    const tx = -3.2 + Math.sin(b + 1) * 1.6, ty = -16.2 + Math.abs(Math.cos(b)) * 0.8;
+    ctx.fillStyle = e.muetze;
+    ctx.beginPath(); ctx.moveTo(-2.2, -10.8); ctx.quadraticCurveTo(-0.6, -15, tx, ty); ctx.quadraticCurveTo(1.4, -13.5, 2.2, -10.8); ctx.closePath(); ctx.fill();
+    rect(ctx, -2.4, -11.4, 4.8, 1.1, '#f6f9fe');
+    circle(ctx, tx, ty, 0.8, '#e8b53a');
+    // vorderer Arm
+    const ax = 1.4, a = 2.6 - schwung + hoch;
+    const hx = ax + Math.sin(a) * 3.4, hy = -6.6 + Math.cos(a) * 3.4;
+    line(ctx, ax, -6.6, hx, hy, e.kittel, 1.1);
+    circle(ctx, hx, hy, 0.6, e.haut);
+    ctx.restore();
+  }
+  function drawElfen(t) {
+    if (elfenSicht > 0) elfen.forEach(e => drawElf(e, t));
+    funken.forEach(f => {
+      const a = Math.min(1, f.life * 2) * (0.6 + 0.4 * Math.sin(t * 12 + f.ph));
+      ctx.globalAlpha = Math.max(0, a);
+      const r = 0.5 + 0.6 * a;
+      line(ctx, f.x - r * 1.6, f.y, f.x + r * 1.6, f.y, '#ffe27a', 0.35);
+      line(ctx, f.x, f.y - r * 1.6, f.x, f.y + r * 1.6, '#ffe27a', 0.35);
+      circle(ctx, f.x, f.y, 0.45, '#fffbe6');
+    });
+    ctx.save();
+    ctx.font = 'bold 5px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ffe27a';
+    noten.forEach(n => {
+      ctx.globalAlpha = Math.min(1, n.life, (2.4 - n.life) * 3) * 0.85 * elfenSicht;
+      ctx.fillText(n.z, n.x + Math.sin(n.life * 3 + n.ph) * 2, n.y);
+    });
+    ctx.restore();
+    ctx.globalAlpha = 1;
+  }
+
+  // ---------- Überraschungen: ab und zu eine Anspielung auf Filme und Internet ----------
+  function ease(p) { p = Math.min(1, Math.max(0, p)); return p * p * (3 - 2 * p); }
+  let flackern = false; // true: die Fenster flackern (der Grummel treibt Unfug)
+  function fensterAus(w, t) { return flackern && Math.sin(t * 31 + w.phase * 9) + Math.sin(t * 17 + w.idx * 2.3) > 0.5; }
+  function sternchen(x, y, r, col) {
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    for (let i = 0; i < 10; i++) {
+      const a = i * Math.PI / 5 - Math.PI / 2, rr = i % 2 ? r * 0.45 : r;
+      ctx.lineTo(x + Math.cos(a) * rr, y + Math.sin(a) * rr);
+    }
+    ctx.closePath(); ctx.fill();
+  }
+  function zottelig(cx, cy, rx, ry, n, col) {
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    for (let i = 0; i < n * 2; i++) {
+      const a = i * Math.PI / n, k = i % 2 ? 1.18 : 1;
+      ctx.lineTo(cx + Math.cos(a) * rx * k, cy + Math.sin(a) * ry * k);
+    }
+    ctx.closePath(); ctx.fill();
+  }
+
+  // --- 1. Grummel: ein grünes Fellwesen klettert aufs Dach, lässt die Lichter flackern und holt Geschenke aus dem Kamin ---
+  const GR = buildings[3];
+  const GR_CX = GR.x + GR.w / 2, GR_HALB = GR.w / 2 + 2, GR_FIRST = GROUND - GR.h - GR.roofH;
+  const GR_KAMIN = GR.x + GR.chimney + 2, GR_KAMIN_OBEN = chimneyTop(GR) - 1.2;
+  function dachY(x) { return GR_FIRST + Math.abs(x - GR_CX) / GR_HALB * GR.roofH; }
+  function grummelFigur(t, o) {
+    const fell = '#7cab3c', dunkel = '#557a24', hell = '#a5c95e';
+    const sw = o.lauf ? Math.sin(o.lauf * 10) : 0;
+    [[-1, sw], [1, -sw]].forEach(([bx, s]) => {
+      const fx = bx + s * 1.3, fy = -Math.max(0, s) * 0.8;
+      line(ctx, bx * 0.8, -3.4, fx, fy - 0.4, dunkel, 1);
+      ctx.fillStyle = dunkel; ctx.beginPath(); ctx.ellipse(fx + 0.6, fy - 0.3, 1.3, 0.55, 0, 0, Math.PI * 2); ctx.fill();
+    });
+    ctx.save();
+    ctx.rotate(o.sack ? 0.08 : 0.2); // geduckt, schleichend
+    if (o.sack) {
+      circle(ctx, -3.4, -9.6, 3.6, '#9c7646');
+      circle(ctx, -3.9, -10.3, 2.4, '#ad8752');
+      rect(ctx, -5, -14, 1.9, 1.8, '#c0392b');
+      rect(ctx, -5, -13.4, 1.9, 0.4, '#e8b53a');
+      rect(ctx, -2.9, -14.4, 1.6, 2.2, '#2e7d4f');
+    }
+    // hinterer Arm
+    const reib = o.reiben ? Math.sin(t * 16) * 0.5 : 0;
+    const hHinten = o.sack ? [0.6, -9.6] : o.reiben ? [2.4 - reib, -8.2] : [2.6, -10];
+    line(ctx, -0.8, -8.4, hHinten[0], hHinten[1], dunkel, 0.9);
+    circle(ctx, hHinten[0], hHinten[1], 0.55, dunkel);
+    // Körper und Kopf mit zotteligem Fell
+    zottelig(0, -6.2, 3.2, 3.5, 9, fell);
+    ctx.fillStyle = hell; ctx.beginPath(); ctx.ellipse(0.9, -5.8, 1.7, 2.3, 0, 0, Math.PI * 2); ctx.fill();
+    zottelig(0.9, -11.3, 2.4, 2.4, 7, fell);
+    tri(ctx, 0.2, -15, 0.7, 2, fell);
+    tri(ctx, 1.4, -14.7, 0.6, 1.6, dunkel);
+    // Gesicht: gelbe Augen, fiese Augenbrauen, breites Grinsen
+    [[1.3, -11.8], [2.8, -11.7]].forEach(([ex, ey]) => {
+      ctx.fillStyle = '#f1e04a'; ctx.beginPath(); ctx.ellipse(ex, ey, 0.6, 0.45, 0, 0, Math.PI * 2); ctx.fill();
+      circle(ctx, ex + 0.2, ey, 0.25, '#a11d1d');
+    });
+    line(ctx, 0.6, -12.8, 1.8, -12.2, '#2f4512', 0.4);
+    line(ctx, 2.3, -12.2, 3.5, -12.8, '#2f4512', 0.4);
+    const g = o.grinsen ? 1 : 0.6;
+    ctx.strokeStyle = '#2f4512'; ctx.lineWidth = 0.35;
+    ctx.beginPath(); ctx.moveTo(0.4, -10.6); ctx.quadraticCurveTo(2, -10.6 + 1.6 * g, 3.7, -10.9); ctx.stroke();
+    // vorderer Arm mit langen Fingern
+    const hVorn = o.sack ? [1.4, -11.4] : o.reiben ? [2.6 + reib, -8.6] : [3.4, -9.2];
+    line(ctx, 1, -8.4, hVorn[0], hVorn[1], fell, 0.9);
+    circle(ctx, hVorn[0], hVorn[1], 0.55, fell);
+    for (let i = -1; i <= 1; i++) line(ctx, hVorn[0], hVorn[1], hVorn[0] + 0.9, hVorn[1] - 0.6 + i * 0.5, dunkel, 0.25);
+    if (o.sack) line(ctx, hVorn[0], hVorn[1], -2, -12.4, '#7a5a34', 0.5);
+    ctx.restore();
+  }
+  function grummel(pop, t) {
+    const a = pop.a;
+    const xE = GR.x + GR.w + 1.5, xK = GR_KAMIN + 5.6;
+    let x = xE, y, dir = -1, alpha = 1, tief = 0, hopp = 0;
+    const o = {};
+    if (a < 1) { alpha = a; }
+    else if (a < 5) { x = xE + (xK - xE) * (a - 1) / 4; o.lauf = a; }
+    else if (a < 7) { x = xK; o.reiben = true; o.grinsen = true; }
+    else if (a < 7.8) { const p = (a - 7) / 0.8; x = xK + (GR_KAMIN - xK) * p; hopp = Math.sin(p * Math.PI) * 3; y = dachY(xK) + (GR_KAMIN_OBEN - dachY(xK)) * p; }
+    else if (a < 8.8) { x = GR_KAMIN; tief = ease(a - 7.8) * 16; }
+    else if (a < 11) { return; }                    // im Haus
+    else if (a < 12) { x = GR_KAMIN; tief = (1 - ease(a - 11)) * 16; o.sack = true; o.grinsen = true; }
+    else if (a < 12.8) { const p = (a - 12) / 0.8; x = GR_KAMIN + (xK - GR_KAMIN) * p; hopp = Math.sin(p * Math.PI) * 3; y = GR_KAMIN_OBEN + (dachY(xK) - GR_KAMIN_OBEN) * p; o.sack = true; dir = 1; }
+    else if (a < 16) { x = xK + (xE - xK) * (a - 12.8) / 3.2; o.lauf = a; o.sack = true; o.grinsen = true; dir = 1; }
+    else { alpha = Math.max(0, 1 - (a - 16)); o.sack = true; dir = 1; tief = (a - 16) * 4; }
+    if (y === undefined) y = x === GR_KAMIN ? GR_KAMIN_OBEN : dachY(x);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    if (tief > 0) { ctx.beginPath(); ctx.rect(X0, 0, W, (x === GR_KAMIN ? GR_KAMIN_OBEN : y) + 0.6); ctx.clip(); }
+    ctx.translate(x, y + tief - hopp);
+    ctx.scale(dir * 0.85, 0.85);
+    grummelFigur(t, o);
+    ctx.restore();
+  }
+
+  // --- 2. Zwei Gauner schleichen heran und rutschen auf Glatteis aus ---
+  const EIS_X = 160, EIS_FUSS = 158;
+  function gaunerFigur(t, o) {
+    ctx.save();
+    if (o.gross) ctx.scale(1.05, 1.15);
+    const sw = o.lauf ? Math.sin(o.lauf * (o.hinken ? 6 : 7)) : 0;
+    const beine = o.wedeln ? [[2.6, -1.4], [3.6, -0.6]]
+      : o.schleich ? [[1.4 + sw * 1.8, -Math.max(0, sw) * 2.2], [-1.2 - sw * 1.8, -Math.max(0, -sw) * 2.2]]
+      : [[0.8 + sw, -Math.max(0, sw) * 0.6], [-0.8 - sw, 0]];
+    beine.forEach(([fx, fy], i) => {
+      line(ctx, i ? -0.5 : 0.5, -5, fx, fy - 0.5, i ? mix(o.hose, '#000000', 0.25) : o.hose, 1.4);
+      ctx.fillStyle = '#1d1d24'; ctx.beginPath(); ctx.ellipse(fx + 0.5, fy - 0.4, 1.3, 0.6, 0, 0, Math.PI * 2); ctx.fill();
+    });
+    const wedel = o.wedeln ? Math.sin(t * 22) : 0;
+    const arme = o.wedeln ? [[-1 + wedel * 2, -15.5], [3 - wedel * 2, -15]]
+      : o.hinken ? [[-2.8, -7], [2.6, -8.2 + sw * 0.4]]
+      : [[3.2, -11.4], [3.6, -10.4]];
+    line(ctx, 0, -11, arme[0][0], arme[0][1], mix(o.mantel, '#000000', 0.3), 1.2);
+    circle(ctx, arme[0][0], arme[0][1], 0.6, o.haut);
+    // Mantel
+    ctx.fillStyle = o.mantel;
+    ctx.beginPath();
+    ctx.moveTo(-2.6, -3.6); ctx.lineTo(-2.6, -10.4); ctx.quadraticCurveTo(-2.6, -12, -1, -12);
+    ctx.lineTo(1.2, -12); ctx.quadraticCurveTo(2.8, -12, 2.8, -10.4); ctx.lineTo(2.8, -3.6); ctx.closePath(); ctx.fill();
+    rect(ctx, -2.6, -7.4, 5.4, 0.6, mix(o.mantel, '#000000', 0.3));
+    [-10.2, -8.6, -5.6].forEach(by => circle(ctx, 1.9, by, 0.3, '#1d1d24'));
+    // Kopf mit Bartstoppeln und dicker Nase
+    circle(ctx, 0.5, -14, 2.3, o.haut);
+    ctx.fillStyle = 'rgba(60, 60, 75, 0.35)';
+    ctx.beginPath(); ctx.arc(0.6, -13.8, 2.1, 0.15, Math.PI - 0.6); ctx.fill();
+    circle(ctx, 2.6, -14, 0.75, mix(o.haut, '#c0392b', 0.25));
+    circle(ctx, 1.5, -14.7, 0.3, '#1d1d24');
+    line(ctx, 0.9, -15.6, 2, -15.3, '#3a2f2a', 0.35);
+    if (o.kappe) {
+      ctx.fillStyle = '#6b5034'; ctx.beginPath(); ctx.ellipse(0.3, -15.9, 2.6, 1.3, 0, Math.PI, 0); ctx.fill();
+      rect(ctx, 0.8, -16, 3, 0.6, '#5a4129');
+    } else {
+      ctx.fillStyle = '#30343e'; ctx.beginPath(); ctx.arc(0.4, -15, 2.5, Math.PI, 0); ctx.closePath(); ctx.fill();
+      rect(ctx, -2.2, -15.4, 5.2, 1, '#454a56');
+    }
+    // vorderer Arm
+    line(ctx, 0.6, -11, arme[1][0], arme[1][1], o.mantel, 1.2);
+    circle(ctx, arme[1][0], arme[1][1], 0.6, o.haut);
+    ctx.restore();
+  }
+  function gauner(pop, t) {
+    const a = pop.a, v = 30, xs = X1 + 12;
+    const tA = (xs - EIS_X) / v;
+    // Glatteis
+    const eis = Math.min(1, a, pop.def.dauer - a);
+    ctx.globalAlpha = eis;
+    ctx.fillStyle = 'rgba(165, 210, 250, 0.75)';
+    ctx.beginPath(); ctx.ellipse(EIS_X - 4, EIS_FUSS + 0.4, 10, 1.7, 0, 0, Math.PI * 2); ctx.fill();
+    line(ctx, EIS_X - 10, EIS_FUSS, EIS_X - 4, EIS_FUSS - 0.4, 'rgba(255, 255, 255, 0.9)', 0.4);
+    line(ctx, EIS_X - 1, EIS_FUSS + 0.8, EIS_X + 2, EIS_FUSS + 0.6, 'rgba(255, 255, 255, 0.8)', 0.3);
+    ctx.globalAlpha = 1;
+    const leute = [
+      { versatz: 0,    rutsch: 10, mantel: '#7a5233', hose: '#3a3f4a', haut: '#e9c09a' },
+      { versatz: 0.35, rutsch: -5, mantel: '#55624e', hose: '#2b2b33', haut: '#d9a77c', gross: true, kappe: true }
+    ];
+    // der Große fällt gleich hinter dem Kleinen hin
+    leute.forEach((g, i) => {
+      const a1 = a - g.versatz, auf = 10.6 + i * 0.3;
+      const o = { gross: g.gross, kappe: g.kappe, mantel: g.mantel, hose: g.hose, haut: g.haut };
+      let x, dir = -1, fall = 0;
+      const xLiegen = EIS_X - g.rutsch;
+      if (a1 < tA) { x = xs - v * a1; o.schleich = true; o.lauf = a1; }
+      else if (a1 < tA + 0.7) { const s = (a1 - tA) / 0.7; x = EIS_X - g.rutsch * ease(s); fall = ease((s - 0.15) / 0.85); o.wedeln = true; }
+      else if (a1 < auf) { x = xLiegen; fall = 1; }
+      else if (a1 < auf + 1) { x = xLiegen; fall = 1 - ease(a1 - auf); }
+      else { x = xLiegen + 24 * (a1 - auf - 1); dir = 1; o.hinken = true; o.lauf = a1; }
+      if (x > X1 + 10) return;
+      ctx.fillStyle = 'rgba(110, 130, 180, 0.3)';
+      ctx.beginPath(); ctx.ellipse(x - dir * 6 * fall, EIS_FUSS + 0.3, 4 + fall * 5, 1, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.save();
+      ctx.translate(x, EIS_FUSS - (i ? 2 : 0) * fall);
+      ctx.scale(dir, 1);
+      ctx.translate(0, -2.6 * fall);
+      ctx.rotate(-fall * Math.PI / 2);
+      gaunerFigur(t, o);
+      ctx.restore();
+      // Sterne kreisen um den Kopf, solange sie im Schnee liegen
+      if (a1 > tA + 0.7 && a1 < auf + 0.4) {
+        const kx = x + (g.gross ? 16 : 14), ky = EIS_FUSS - 5 - (i ? 2 : 0);
+        for (let s = 0; s < 3; s++) {
+          const w = t * 5 + s * Math.PI * 2 / 3 + i;
+          sternchen(kx + Math.cos(w) * 3, ky - 2 + Math.sin(w) * 1, 0.9, '#ffe27a');
+        }
+      }
+    });
+    if (a > tA + 1.2 && a < 10.2) blase(EIS_X + 6, EIS_FUSS - 22, 'Autsch!', Math.min(1, (a - tA - 1.2) * 4, (10.2 - a) * 4));
+  }
+
+  // --- 3. Ein fliegendes Fahrrad mit Korb vor dem Mond (nur nachts) ---
+  function fahrrad(pop, t) {
+    const u = pop.a / pop.def.dauer * 2 - 1;
+    const x = 31 + 118 * Math.sign(u) * Math.pow(Math.abs(u), 1.8);   // vor dem Mond wird es langsamer
+    const y = 27 - 0.27 * (x - 31);
+    const col = '#060a1c';
+    ctx.save();
+    ctx.globalAlpha = 0.95;
+    ctx.translate(x, y);
+    ctx.rotate(-0.26);
+    ctx.strokeStyle = col; ctx.lineWidth = 0.55;
+    [-4, 4].forEach(wx => { ctx.beginPath(); ctx.arc(wx, 0, 2.5, 0, Math.PI * 2); ctx.stroke(); });
+    line(ctx, -4, 0, 0, 0, col, 0.55);
+    line(ctx, 0, 0, -1, -3.5, col, 0.55);
+    line(ctx, 0, 0, 3, -3.5, col, 0.55);
+    line(ctx, -1, -3.5, 3, -3.5, col, 0.55);
+    line(ctx, 3, -3.5, 4, 0, col, 0.55);
+    line(ctx, 3, -3.5, 2.6, -4.8, col, 0.55);
+    // Korb mit einem kleinen Fahrgast unter einer Decke
+    rect(ctx, 3.3, -6, 2.8, 2, col);
+    ctx.fillStyle = col; ctx.beginPath(); ctx.ellipse(4.8, -6.4, 1.4, 1, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.beginPath(); ctx.ellipse(5.1, -7.8, 1.15, 0.95, 0, 0, Math.PI * 2); ctx.fill();
+    // Fahrer, der in die Pedale tritt
+    const c = t * 7, hip = [-1, -4.3];
+    [[Math.cos(c) * 1.2, Math.sin(c) * 1.2], [-Math.cos(c) * 1.2, -Math.sin(c) * 1.2]].forEach(([px, py]) => {
+      const kx = (hip[0] + px) / 2 + 1.3, ky = (hip[1] + py) / 2 - 0.8;
+      line(ctx, hip[0], hip[1], kx, ky, col, 0.9);
+      line(ctx, kx, ky, px, py, col, 0.8);
+    });
+    line(ctx, hip[0], hip[1], 1.1, -8, col, 1.6);
+    circle(ctx, 1.7, -9.3, 1.25, col);
+    line(ctx, 1.1, -7.8, 2.6, -4.8, col, 0.7);
+    ctx.restore();
+  }
+
+  // --- 4. Ein Dampfzug mit erleuchteten Wagen fährt über die Hügel (nur nachts) ---
+  function zugTeil(typ) {
+    if (typ === 'lok') {
+      const strahl = ctx.createLinearGradient(7.5, 0, 30, 0);
+      strahl.addColorStop(0, 'rgba(255, 240, 180, 0.4)');
+      strahl.addColorStop(1, 'rgba(255, 240, 180, 0)');
+      ctx.fillStyle = strahl;
+      ctx.beginPath(); ctx.moveTo(7.5, -4.8); ctx.lineTo(30, -9); ctx.lineTo(30, 0); ctx.closePath(); ctx.fill();
+      rect(ctx, -7, -1.8, 14, 1, '#1d1f26');
+      rect(ctx, -3, -5.8, 9, 4.2, '#2b2f3a');
+      rect(ctx, -1, -5.8, 0.6, 4.2, '#b8913a');
+      rect(ctx, 2.6, -5.8, 0.6, 4.2, '#b8913a');
+      rect(ctx, 6, -6, 1.4, 4.6, '#1d1f26');
+      circle(ctx, 0.8, -5.9, 1, '#2b2f3a');
+      rect(ctx, 3.8, -8.6, 1.6, 2.8, '#1d1f26');
+      rect(ctx, 3.4, -9.1, 2.4, 0.6, '#1d1f26');
+      rect(ctx, -7, -9, 4.6, 8, '#7a2626');
+      rect(ctx, -7.5, -9.7, 5.6, 0.8, '#1d1f26');
+      rect(ctx, -7.3, -10.1, 5.2, 0.5, '#eef3fc');
+      rect(ctx, -6.1, -7.9, 2.6, 2.3, '#ffd26a');
+      ctx.fillStyle = '#b03030'; ctx.beginPath(); ctx.moveTo(7, -1.8); ctx.lineTo(8.6, 0); ctx.lineTo(7, 0); ctx.closePath(); ctx.fill();
+      circle(ctx, 7.6, -4.8, 0.7, '#fff2b8');
+      [-4.6, -1.4, 2, 5].forEach(wx => circle(ctx, wx, -0.3, wx < 0 ? 1.4 : 1.1, '#8a2222'));
+    } else if (typ === 'tender') {
+      rect(ctx, -3, -5.4, 6, 4.4, '#2b2f3a');
+      circle(ctx, -1, -5.4, 0.9, '#15161b'); circle(ctx, 1, -5.6, 0.9, '#15161b');
+      [-1.8, 1.8].forEach(wx => circle(ctx, wx, -0.3, 1.1, '#8a2222'));
+    } else {
+      rect(ctx, -6, -7, 12, 6, '#7a2626');
+      rect(ctx, -6.5, -7.8, 13, 1, '#3b2a24');
+      rect(ctx, -6.3, -8.3, 12.6, 0.6, '#eef3fc');
+      [-4.6, -1, 2.6].forEach(wx => {
+        ctx.fillStyle = 'rgba(255, 200, 90, 0.35)'; ctx.fillRect(wx - 0.6, -6.6, 3.2, 3.6);
+        rect(ctx, wx, -6, 2, 2.4, '#ffd26a');
+      });
+      rect(ctx, -6, -1.6, 12, 0.6, '#1d1f26');
+      [-3.8, 3.8].forEach(wx => circle(ctx, wx, -0.3, 1.2, '#8a2222'));
+    }
+  }
+  function zug(pop, t, L, dt) {
+    const kopf = X0 - 10 + (W + 75) * pop.a / pop.def.dauer;
+    const teile = [['lok', 15], ['tender', 6], ['wagen', 12], ['wagen', 12], ['wagen', 12]];
+    let off = 0;
+    teile.forEach(([typ, l]) => {
+      const cx = kopf - off - l / 2;
+      off += l + 1;
+      if (cx < X0 - 20 || cx > X1 + 20) return;
+      ctx.save();
+      // jedes Teil liegt auf der Verbindungslinie zwischen seinen beiden Enden (sanftere Neigung)
+      const y1 = hillY(cx - l / 2), y2 = hillY(cx + l / 2);
+      ctx.translate(cx, (y1 + y2) / 2 + 0.8);
+      ctx.rotate(Math.atan((y2 - y1) / l));
+      zugTeil(typ);
+      ctx.restore();
+    });
+    // Dampfwolken aus dem Schornstein
+    if (!pop.dampf) pop.dampf = [];
+    const lx = kopf - 7.5;
+    if (Math.random() < 0.35) pop.dampf.push({ x: lx + 4.6, y: hillY(lx) - 8.5, life: 0 });
+    for (let i = pop.dampf.length - 1; i >= 0; i--) {
+      const d = pop.dampf[i];
+      d.life += dt;
+      if (d.life > 1.6) { pop.dampf.splice(i, 1); continue; }
+      d.y -= 5 * dt; d.x -= 3 * dt;
+      ctx.globalAlpha = 0.5 * (1 - d.life / 1.6);
+      circle(ctx, d.x, d.y, 0.9 + d.life * 1.6, '#c9d2e6');
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // --- 5. Der Schneemann macht den Floss-Tanz (siehe drawSnowman) ---
+
+  // --- 6. Eine Paketdrohne verliert ihr Paket ---
+  function paket(x, y, w) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(w);
+    rect(ctx, -2.2, -1.8, 4.4, 3.6, '#b8864b');
+    rect(ctx, -0.35, -1.8, 0.7, 3.6, '#e2cfa0');
+    rect(ctx, 0.7, 0.1, 1.2, 0.9, '#fffaf0');
+    ctx.restore();
+  }
+  function drohne(pop, t) {
+    const a = pop.a, hx = 150, hy = 66, boden = 160;
+    let x, y, kipp = 0;
+    if (a < 4) { const p = ease(a / 4); x = X1 + 20 + (hx - X1 - 20) * p; y = 40 + (hy - 40) * p; kipp = -0.3 * (1 - p); }
+    else if (a < 7) {
+      x = hx + (a < 5 ? Math.sin(a * 11) * 1.2 : 0); y = hy + Math.sin(a * 3) * 0.6;
+      kipp = a < 5 ? Math.sin(a * 11) * 0.25 : Math.sin((a - 5) * 4) * 0.3;   // wackelt, dann schaut sie sich um
+    } else { const p = ease((a - 7) / 3.5); x = hx + (X0 - 30 - hx) * p; y = hy + (8 - hy) * p; kipp = -0.3 * Math.min(1, (a - 7) * 2); }
+    // Paket: hängt an der Schnur, fällt und landet im Schnee
+    const LOS = 4.9;
+    if (a < LOS) {
+      const px = x + Math.sin(a * 5) * 0.8, py = y + 6;
+      line(ctx, x, y + 1, px, py - 1.8, '#3b3f4a', 0.3);
+      paket(px, py, Math.sin(a * 5) * 0.1);
+    } else {
+      const f = a - LOS, py = hy + 6 + 45 * f * f, px = hx + 3 * f;
+      const alpha = Math.min(1, pop.def.dauer - a);
+      ctx.globalAlpha = Math.max(0, alpha);
+      if (py < boden) paket(px, py, f * 3);
+      else {
+        if (!pop.gelandet) { pop.gelandet = { x: px }; spritz(px, boden, 14); }
+        ctx.save(); ctx.beginPath(); ctx.rect(X0, 0, W, boden + 1); ctx.clip();
+        paket(pop.gelandet.x, boden, 0.35);
+        ctx.restore();
+      }
+      ctx.globalAlpha = 1;
+    }
+    if (x < X0 - 25) return;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(kipp);
+    line(ctx, -5, -1, 5, -1, '#3b3f4a', 0.7);
+    [-5, 5].forEach(rx => {
+      rect(ctx, rx - 0.6, -2, 1.2, 1.2, '#3b3f4a');
+      ctx.fillStyle = 'rgba(205, 215, 235, 0.55)';
+      ctx.beginPath(); ctx.ellipse(rx, -2.3, 3, 0.45, 0, 0, Math.PI * 2); ctx.fill();
+      const s = Math.cos(t * 45 + rx) * 2.8;
+      line(ctx, rx - s, -2.3, rx + s, -2.3, '#3b3f4a', 0.3);
+    });
+    line(ctx, -2, 0.3, -2.9, 2, '#3b3f4a', 0.4);
+    line(ctx, 2, 0.3, 2.9, 2, '#3b3f4a', 0.4);
+    ctx.fillStyle = '#e7ebf2';
+    ctx.beginPath(); ctx.ellipse(0, -0.6, 2.8, 1.3, 0, 0, Math.PI * 2); ctx.fill();
+    circle(ctx, 0, 0.7, 0.7, '#1d1f26');
+    const blink = Math.sin(t * 8) > 0;
+    circle(ctx, -5, -0.6, 0.45, blink ? '#ff4a4a' : '#6a1a1a');
+    circle(ctx, 5, -0.6, 0.45, blink ? '#4aff7a' : '#1a5a2a');
+    ctx.restore();
+    if (a > 5.4 && a < 7) blase(x + 5, y - 13, '?!', Math.min(1, (a - 5.4) * 4, (7 - a) * 4));
+  }
+
+  // --- Ablauf: alle POP_ABSTAND Minuten eine zufällige Überraschung ---
+  const POP = {
+    grummel: { dauer: 17, dach: grummel },
+    gauner:  { dauer: 20, boden: gauner },
+    fahrrad: { dauer: 13, nachts: true, himmel: fahrrad },
+    zug:     { dauer: 16, nachts: true, huegel: zug },
+    floss:   { dauer: SM_FLOSS, start: (p, t) => { sm.art = 'floss'; sm.start = t; } },
+    drohne:  { dauer: 14, vorn: drohne }
+  };
+  let pop = null, popUhr = 0, popNaechste = POP_TEST ? 2 : POP_ERSTE * 60, popBeutel = [], popLetzte = '';
+  function waehlePop(nacht) {
+    const passt = n => nacht || !POP[n].nachts;
+    if (!popBeutel.some(passt)) {
+      popBeutel = Object.keys(POP).sort(() => Math.random() - 0.5);
+      if (popBeutel[0] === popLetzte) popBeutel.push(popBeutel.shift());
+    }
+    const name = popBeutel.find(passt);
+    popBeutel.splice(popBeutel.indexOf(name), 1);
+    return name;
+  }
+  function updatePop(dt, t, L) {
+    popUhr += dt;
+    flackern = false;
+    if (pop) {
+      pop.a += dt;
+      if (pop.name === 'grummel') flackern = (pop.a > 5.4 && pop.a < 6.9) || (pop.a > 9.2 && pop.a < 10.6);
+      if (pop.a >= pop.def.dauer) { pop = null; popNaechste = popUhr + (POP_TEST ? 3 : POP_ABSTAND * 60); }
+      return;
+    }
+    if (popUhr < popNaechste) return;
+    const name = POP_TEST || waehlePop(L.day < 0.25);
+    popLetzte = name;
+    pop = { name, a: 0, def: POP[name] };
+    if (pop.def.start) pop.def.start(pop, t);
+  }
+  function popZeichnen(ebene, t, L, dt) { if (pop && pop.def[ebene]) pop.def[ebene](pop, t, L, dt); }
+
+  // ---------- Animation ----------
+  let lichtKey = '';
+  let zuletzt = performance.now();
+  function animate() {
+    const jetzt = performance.now();
+    const t = jetzt / 1000;
+    const dt = Math.min(0.05, (jetzt - zuletzt) / 1000);
+    zuletzt = jetzt;
+    const h = stunde(), L = licht(h);
+    updatePop(dt, t, L);
+
+    // Himmel und Hügel nur neu zeichnen, wenn sich das Licht spürbar geändert hat
+    const key = Math.round(L.day * 200) + '|' + Math.round(L.warm * 200);
+    if (key !== lichtKey) { lichtKey = key; baueHimmel(L); baueHuegel(L); }
+
+    ctx.drawImage(skyLayer, X0, 0, W, H);
+
+    const sternSicht = Math.pow(1 - L.day, 2);
+    if (sternSicht > 0.01) stars.forEach(s => {
+      ctx.globalAlpha = sternSicht * (0.3 + 0.7 * (0.5 + 0.5 * Math.sin(t * s.sp + s.ph)));
+      circle(ctx, s.x, s.y, s.r, s.col);
+      if (s.big) {
+        ctx.globalAlpha *= 0.6;
+        line(ctx, s.x - 1.8, s.y, s.x + 1.8, s.y, s.col, 0.25);
+        line(ctx, s.x, s.y - 1.8, s.x, s.y + 1.8, s.col, 0.25);
+      }
+    });
+    ctx.globalAlpha = 1;
+
+    drawSun(h, L);
+    popZeichnen('himmel', t, L, dt);
+    ctx.drawImage(hillLayer, X0, 0, W, H);
+    popZeichnen('huegel', t, L, dt);
+
+    if (state.mode === 'eve' || state.mode === 'after') drawBigStar(t, L);
+
+    ctx.drawImage(frontLayer, X0, 0, W, H);
+
+    windows.forEach(w => drawWindow(w, t, L));
+    drawLamp(L);
+    drawClock(h);
+    popZeichnen('dach', t, L, dt);
+
+    // Vordergrund: Kinder, Elfen, Schneemann, fliegende Schneebälle
+    updateKinder(dt, h);
+    updateElfen(dt, h);
+    popZeichnen('boden', t, L, dt);
+    drawSchneeballschlacht(t);
+    drawElfen(t);
+    drawSnowman(t);
+    drawBaelle();
+    popZeichnen('vorn', t, L, dt);
+
+    // Rauch
+    chimneys.forEach(c => {
+      if (Math.random() < 0.04) smoke.push({ x: c.x + Math.random(), y: c.y, life: 0, ph: Math.random() * 6 });
+    });
+    for (let i = smoke.length - 1; i >= 0; i--) {
+      const s = smoke[i];
+      s.life++;
+      s.y -= 0.11;
+      s.x += 0.04 + Math.sin(s.life * 0.04 + s.ph) * 0.05;
+      if (s.life > 240) { smoke.splice(i, 1); continue; }
+      ctx.globalAlpha = 0.35 * (1 - s.life / 240);
+      circle(ctx, s.x, s.y, 0.9 + s.life / 110, '#8f9bbd');
+    }
+    ctx.globalAlpha = 1;
+
+    // Schnee
+    snow.forEach(fl => {
+      fl.y += fl.sp;
+      fl.x += Math.sin(t * 0.8 + fl.ph) * 0.1;
+      if (fl.y > H + 1) { fl.y = -1; fl.x = X0 + Math.random() * W; }
+      if (fl.x < X0 - 2) fl.x = X1 + 1;
+      if (fl.x > X1 + 2) fl.x = X0 - 1;
+      ctx.globalAlpha = fl.a;
+      circle(ctx, fl.x, fl.y, fl.r, '#ffffff');
+    });
+    ctx.globalAlpha = 1;
+
+    requestAnimationFrame(animate);
+  }
+
+  // ---------- Klick auf ein Fenster ----------
+  canvas.title = 'Klicke auf ein leuchtendes Fenster – oder auf den Schneemann!';
+  box.style.position = 'relative';
+  function el(tag, css, text) {
+    const e = document.createElement(tag);
+    if (css) e.style.cssText = css;
+    if (text) e.textContent = text;
+    return e;
+  }
+  const overlay = el('div', 'position: absolute; left: 0; top: 0; right: 0; bottom: 0; display: none; align-items: center; justify-content: center; background: rgba(5, 11, 34, 0.72); border-radius: 10px; padding: 10px; box-sizing: border-box; z-index: 5;');
+  const card = el('div', 'position: relative; background: #fffaf0; color: #2b2b2b; border-radius: 10px; width: 100%; max-width: 420px; max-height: 100%; overflow: auto; padding: 14px 16px 16px; box-sizing: border-box; box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45); text-align: left; font-size: 15px; line-height: 1.45;');
+  overlay.appendChild(card);
+  box.appendChild(overlay);
+
+  function schliessen() { overlay.style.display = 'none'; }
+  overlay.addEventListener('click', e => { if (e.target === overlay) schliessen(); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') schliessen(); });
+
+  function zeige(tag, offen) {
+    while (card.firstChild) card.removeChild(card.firstChild);
+    const zu = el('button', 'position: absolute; top: 4px; right: 6px; border: none; background: transparent; font-size: 24px; line-height: 1; cursor: pointer; color: #888; padding: 4px 6px;', '×');
+    zu.setAttribute('aria-label', 'Schließen');
+    zu.onclick = schliessen;
+    card.appendChild(zu);
+    if (!offen) {
+      card.appendChild(el('div', 'font-weight: bold; font-size: 1.1em; margin: 2px 28px 6px 0; color: #1b2442;', 'Noch geschlossen'));
+      card.appendChild(el('div', '', tag ? 'Dieses Fenster leuchtet erst am ' + tag + '. Dezember. Noch ein bisschen Geduld!' : 'Ab dem 1. Dezember geht jeden Tag ein Fenster an.'));
+    } else {
+      const inh = INHALTE[tag - 1];
+      card.appendChild(el('div', 'display: inline-block; font-size: 0.78em; font-weight: bold; color: #fff; background: ' + FARBEN[inh.typ] + '; border-radius: 20px; padding: 2px 10px; margin: 0 28px 8px 0;', tag + '. Dezember · ' + inh.typ));
+      card.appendChild(el('div', 'font-weight: bold; font-size: 1.15em; margin-bottom: 6px; color: #1b2442;', inh.titel));
+      card.appendChild(el('div', 'white-space: pre-line;', inh.text));
+      if (inh.loesung) {
+        const loes = el('div', 'display: none; white-space: pre-line; margin-top: 10px; padding: 8px 10px; background: #fff1c9; border-left: 4px solid #e8b53a; border-radius: 4px;', inh.loesung);
+        const knopf = el('button', 'margin-top: 12px; border: none; border-radius: 6px; background: ' + FARBEN[inh.typ] + '; color: #fff; font-size: 0.9em; padding: 6px 12px; cursor: pointer;', 'Lösung zeigen');
+        knopf.onclick = () => {
+          const sichtbar = loes.style.display === 'block';
+          loes.style.display = sichtbar ? 'none' : 'block';
+          knopf.textContent = sichtbar ? 'Lösung zeigen' : 'Lösung verbergen';
+        };
+        card.appendChild(knopf);
+        card.appendChild(loes);
+      }
+      merke(tag);
+    }
+    overlay.style.display = 'flex';
+  }
+
+  function punkt(e) {
+    const r = canvas.getBoundingClientRect();
+    return [(e.clientX - r.left) / r.width * W - OX, (e.clientY - r.top) / r.height * H];
+  }
+  function fensterAn(e) {
+    const r = canvas.getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width * W - OX, y = (e.clientY - r.top) / r.height * H;
+    let best = -1, bestD = 2.5;
+    windows.forEach((w, i) => {
+      const d = Math.max(Math.abs(x - (w.x + w.w / 2)) - w.w / 2, Math.abs(y - (w.y + w.h / 2)) - w.h / 2);
+      if (d < bestD) { best = i; bestD = d; }
+    });
+    return best;
+  }
+  canvas.addEventListener('mousemove', e => {
+    hovered = fensterAn(e);
+    canvas.style.cursor = hovered >= 0 || schneemannAn(...punkt(e)) ? 'pointer' : 'default';
+  });
+  canvas.addEventListener('mouseleave', () => { hovered = -1; });
+  canvas.addEventListener('click', e => {
+    const i = fensterAn(e);
+    if (i < 0) {
+      if (schneemannAn(...punkt(e))) schneemannKlick(performance.now() / 1000);
+      return;
+    }
+    const w = windows[i];
+    if (w.lit) zeige(w.day, true);
+    else zeige(state.mode === 'before' ? 0 : w.day, false);
+  });
+
+  animate();
+})();
+</script>
