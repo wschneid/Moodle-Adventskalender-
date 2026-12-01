@@ -51,7 +51,7 @@ Der Kalender wird am einfachsten als **Text- und Medienfeld** (in älteren Moodl
 > Am zuverlässigsten klappt das Einfügen, wenn du vorher den Editor umstellst. Dann landet der Code genau so in Moodle, wie er in der Datei steht.
 >
 > 1. Oben rechts auf dein Profilbild klicken → **„Einstellungen“** → **„Texteditor“**.
-> 2. **„Einfacher Textbereich“** auswählen und **„Änderungen speichern“**.
+> 2. **„Einfacher Text“** auswählen und **„Änderungen speichern“**.
 >
 > Nach dem Einfügen des Kalenders kannst du den Editor auf dieselbe Weise wieder auf **TinyMCE** (bzw. „Standardeditor“) zurückstellen. Die Einstellung gilt nur für dein eigenes Konto.
 
@@ -76,7 +76,7 @@ Der Kalender wird am einfachsten als **Text- und Medienfeld** (in älteren Moodl
    Schalte „Bearbeiten“ wieder aus und prüfe die Ansicht. Am besten zusätzlich über **„Rolle wechseln“ → „Schüler“** bzw. „Teilnehmer“, damit du siehst, was die Schüler sehen.
 
 7. **Editor zurückstellen (optional)**
-   Wenn du möchtest, stellst du den Editor jetzt wieder auf TinyMCE um. Öffne das Text- und Medienfeld danach möglichst nicht mehr mit TinyMCE zum Bearbeiten, sondern stelle für spätere Änderungen wieder auf „Einfacher Textbereich“ um.
+   Wenn du möchtest, stellst du den Editor jetzt wieder auf TinyMCE um. Öffne das Text- und Medienfeld danach möglichst nicht mehr mit TinyMCE zum Bearbeiten, sondern stelle für spätere Änderungen wieder auf „Einfacher Text“ um.
 
 ### Einfügen direkt mit TinyMCE
 
