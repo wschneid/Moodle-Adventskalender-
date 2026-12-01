@@ -46,6 +46,15 @@ Der Kalender besteht aus einer einzigen Datei ([`Skript - Moodle Adventskalender
 
 Der Kalender wird am einfachsten als **Text- und Medienfeld** (in älteren Moodle-Versionen „Textfeld“) direkt auf die Kursseite gesetzt.
 
+> **Empfehlung vorab: Editor auf „Einfacher Textbereich“ umstellen**
+>
+> Am zuverlässigsten klappt das Einfügen, wenn du vorher den Editor umstellst. Dann landet der Code genau so in Moodle, wie er in der Datei steht.
+>
+> 1. Oben rechts auf dein Profilbild klicken → **„Einstellungen“** → **„Texteditor“**.
+> 2. **„Einfacher Textbereich“** auswählen und **„Änderungen speichern“**.
+>
+> Nach dem Einfügen des Kalenders kannst du den Editor auf dieselbe Weise wieder auf **TinyMCE** (bzw. „Standardeditor“) zurückstellen. Die Einstellung gilt nur für dein eigenes Konto.
+
 1. **Datei öffnen und Inhalt kopieren**
    Öffne die Datei `Skript - Moodle Adventskalender` mit einem einfachen Texteditor (z. B. Notepad++, TextEdit im Modus „Reiner Text“ oder Visual Studio Code) und kopiere den **gesamten** Inhalt – von `<meta charset="utf-8">` in der ersten Zeile bis zum abschließenden `</script>`.
    Auf GitHub geht das auch über die Schaltfläche „Copy raw file“ in der Dateiansicht.
@@ -56,19 +65,30 @@ Der Kalender wird am einfachsten als **Text- und Medienfeld** (in älteren Moodl
 3. **Text- und Medienfeld anlegen**
    Klicke im gewünschten Abschnitt auf **„Aktivität oder Material anlegen“** und wähle **„Text- und Medienfeld“**.
 
-4. **In die Quellcode-Ansicht wechseln** – das ist der entscheidende Schritt!
-   Der Code darf **nicht** in die normale Textansicht eingefügt werden, sonst erscheint er als Text auf der Seite.
-   - **TinyMCE-Editor** (Moodle 4.3 und neuer): Menü **„Werkzeuge“ → „Quellcode“** oder die Schaltfläche `</>`.
-   - **Atto-Editor** (ältere Versionen): Werkzeugleiste aufklappen (erste Schaltfläche) und auf **„HTML“** bzw. `</>` klicken.
+4. **Code einfügen**
+   Füge den kopierten Code in das Textfeld ein.
+   Darunter steht ein Auswahlfeld für das Textformat: Stelle es auf **„HTML-Format“**. Bei anderen Formaten wird der Code als Text angezeigt oder verändert.
 
-5. **Code einfügen**
-   Lösche eventuell vorhandenen Inhalt im Quellcode-Fenster und füge den kopierten Code ein. Im TinyMCE-Quellcode-Fenster anschließend auf **„Speichern“** klicken.
-
-6. **Speichern**
+5. **Speichern**
    Unten auf **„Speichern und zum Kurs“** klicken. Das Dorf erscheint nun direkt auf der Kursseite.
 
-7. **Kontrolle**
+6. **Kontrolle**
    Schalte „Bearbeiten“ wieder aus und prüfe die Ansicht. Am besten zusätzlich über **„Rolle wechseln“ → „Schüler“** bzw. „Teilnehmer“, damit du siehst, was die Schüler sehen.
+
+7. **Editor zurückstellen (optional)**
+   Wenn du möchtest, stellst du den Editor jetzt wieder auf TinyMCE um. Öffne das Text- und Medienfeld danach möglichst nicht mehr mit TinyMCE zum Bearbeiten, sondern stelle für spätere Änderungen wieder auf „Einfacher Textbereich“ um.
+
+### Einfügen direkt mit TinyMCE
+
+Grundsätzlich sollte der Kalender auch direkt mit dem TinyMCE-Editor funktionieren. Dabei kann es aber Probleme geben: TinyMCE ist ein Editor für formatierten Text und „räumt“ eingefügten HTML-Code teilweise auf. Je nach Moodle-Version und Einstellungen der Moodle-Installation kann dabei das `<script>` entfernt oder der Code verändert werden. Dann erscheint nur die Überschrift ohne Dorf. Das kann auch erst passieren, wenn ein bereits funktionierendes Textfeld später noch einmal mit TinyMCE bearbeitet und gespeichert wird.
+
+Wer es trotzdem mit TinyMCE versuchen möchte:
+
+- Den Code **nicht** in die normale Textansicht einfügen, sondern über **„Werkzeuge“ → „Quellcode“** (Schaltfläche `</>`). Sonst erscheint er als Text auf der Seite.
+- Im Quellcode-Fenster eventuell vorhandenen Inhalt löschen, Code einfügen, auf **„Speichern“** und danach auf **„Speichern und zum Kurs“** klicken.
+- Anschließend prüfen, ob das Dorf erscheint. Falls nicht, den Weg über „Einfacher Textbereich“ wählen.
+
+Im älteren **Atto-Editor** funktioniert es entsprechend über die HTML-Ansicht (Schaltfläche `</>`), mit denselben möglichen Problemen.
 
 > **Wichtig:** Pro Seite darf der Kalender nur **einmal** eingebunden werden, weil er über eine feste ID (`advent-dorf`) angesprochen wird.
 
@@ -76,7 +96,7 @@ Der Kalender wird am einfachsten als **Text- und Medienfeld** (in älteren Moodl
 
 ## Variante: als eigene Textseite
 
-Statt auf der Kursseite kann der Kalender auch als Material **„Textseite“** angelegt werden. Dann füge den Code im Feld **„Seiteninhalt“** ebenfalls über die Quellcode-Ansicht ein.
+Statt auf der Kursseite kann der Kalender auch als Material **„Textseite“** angelegt werden. Dann füge den Code im Feld **„Seiteninhalt“** ein – am besten ebenfalls mit „Einfacher Textbereich“ und „HTML-Format“.
 
 Damit die Schüler von dort bequem zurückfinden, setze unter den Kalender einen Button **„Zurück zum Kurs“**. Ersetze dazu `KURS-LINK` durch die Adresse deines Kurses (z. B. `https://deine-moodle-adresse/course/view.php?id=123`):
 
@@ -145,8 +165,8 @@ Alternativ lässt sich der Kalender auch ohne Moodle testen: Den Inhalt in eine 
 
 | Problem | Ursache und Lösung |
 |---|---|
-| Der Code erscheint als Text auf der Seite. | Er wurde in die normale Textansicht statt in die Quellcode-Ansicht eingefügt. Inhalt löschen und Schritt 4 wiederholen. |
-| Es erscheint nur die Überschrift, aber kein Dorf. | Der Editor hat das `<script>` entfernt. Bearbeiten öffnen und in der Quellcode-Ansicht prüfen, ob der Teil ab `<script>` noch da ist. Falls nicht: Im eigenen Profil unter **„Einstellungen“ → „Texteditor“** auf **„Einfacher Textbereich“** umstellen, Code erneut einfügen, speichern und den Editor danach wieder zurückstellen. Hilft auch das nicht, verhindert eine Einstellung der Moodle-Installation das Speichern von Skripten – dann den Moodle-Administrator fragen. |
+| Der Code erscheint als Text auf der Seite. | Mit TinyMCE wurde der Code in die normale Textansicht statt in die Quellcode-Ansicht eingefügt, oder beim „Einfachen Textbereich“ ist nicht „HTML-Format“ ausgewählt. Inhalt löschen und erneut einfügen. |
+| Es erscheint nur die Überschrift, aber kein Dorf. | Der Editor hat das `<script>` entfernt. Das passiert vor allem mit TinyMCE. Editor auf **„Einfacher Textbereich“** umstellen (siehe oben), Inhalt des Textfelds löschen, Code erneut einfügen, „HTML-Format“ wählen und speichern. Hilft auch das nicht, verhindert eine Einstellung der Moodle-Installation das Speichern von Skripten – dann den Moodle-Administrator fragen. |
 | Umlaute werden falsch dargestellt (z. B. „Ã¶“ statt „ö“). | Die erste Zeile `<meta charset="utf-8">` fehlt oder die Datei wurde nicht als UTF-8 gespeichert. |
 | Das Dorf ist gar nicht zu sehen. | Außerhalb des Zeitraums 15. November bis 6. Januar blendet sich der Kalender absichtlich aus. Zum Prüfen `TESTTAG` setzen. |
 | Alle Fenster leuchten bzw. keines leuchtet. | `TESTTAG` steht noch auf einem Testwert. Wieder auf `null` setzen. |
