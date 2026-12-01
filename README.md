@@ -15,6 +15,7 @@ Der Kalender besteht aus einer einzigen Datei ([`Skript - Moodle Adventskalender
 - [Eigene Inhalte eintragen](#eigene-inhalte-eintragen)
 - [Testen vor dem 1. Dezember](#testen-vor-dem-1-dezember)
 - [Wenn etwas nicht funktioniert](#wenn-etwas-nicht-funktioniert)
+- [Lizenz](#lizenz)
 
 ## Was der Kalender kann
 
@@ -150,3 +151,7 @@ Alternativ lässt sich der Kalender auch ohne Moodle testen: Den Inhalt in eine 
 | Das Dorf ist gar nicht zu sehen. | Außerhalb des Zeitraums 15. November bis 6. Januar blendet sich der Kalender absichtlich aus. Zum Prüfen `TESTTAG` setzen. |
 | Alle Fenster leuchten bzw. keines leuchtet. | `TESTTAG` steht noch auf einem Testwert. Wieder auf `null` setzen. |
 | Nach dem Ändern der Inhalte funktioniert nichts mehr. | Meist ein Tippfehler in der Liste `INHALTE` (fehlendes Komma, fehlendes `'`). Die letzte Änderung genau prüfen. |
+
+## Lizenz
+
+Dieses Projekt steht unter der [MIT-Lizenz](LICENSE). Der Kalender darf frei verwendet, verändert und weitergegeben werden, solange der Lizenzhinweis erhalten bleibt.
